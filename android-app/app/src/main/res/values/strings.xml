@@ -1,0 +1,4 @@
+<resources>
+    <string name="app_name">Autobot</string>
+    <string name="accessibility_description">Lets Autobot draw lines in the one app you authorize, while a session you started is running. It checks which app is in front (by package name only) before every gesture, and uses Volume down as an emergency stop during a session.</string>
+</resources>

@@ -1,0 +1,95 @@
+# Autobot: Dots & Boxes automation for authorized testing
+
+Reads a Dots & Boxes board from the screen, chooses a move and plays it, **only in an app you are
+authorized to automate**. It does not guarantee wins.
+
+## Status
+| Area | State |
+|---|---|
+| Rules, strategy engine | Exact solver checked against brute force on small boards, also with gifts. Otherwise a tree search on several cores. In simulated games at 60 ms per move, one core, version 0.5.0 beat 0.4.1 by 107-13, and 72-8 on boards with gifts (`DuelTest`). Live results are in the phone row below; there are too few for a win rate |
+| Board and screen recognition | Tested on synthetic shapes and on 2026-12 300 Mind screenshots from one 1080 x 2400 phone |
+| Session state machine, adapters | Tested with fakes and simulated matches |
+| Android app | Three moves and a result screen run on an API 35 x86_64 emulator, against a test app showing real captures with a painted your-turn banner. Real matches: see the next row |
+| Vivo phone, real 300 Mind game | On 2026-12-25 versions 0.4.0 and 0.4.1 won 5 of 6 live matches (19-16, 23-12, 19-16, 20-15, 27-8 in boxes; lost 16-19). Version 0.5.0 won 24-11. Version 0.5.1 won a three-board match 33-12 (3-1, 13-3, 17-8; 52 moves confirmed, one tap held back because the turn was unclear and then repeated), and lost one that it joined at 2-13 on the last board. Version 0.5.2 won two (one of them 29-16) and lost one 17-28, with power cards switched off. Version 0.5.3 won both of its matches, 25-20 and 32-13; in the first the soldier turned a 1-11 board into 10-6, but it was probably used by hand, because the bot failed to use it. Version 0.5.4 fixes that and has not yet played a live match |
+| Boards | 7x5 boxes, and the match played on 2x2, 4x4 and 5x5 boxes one after the other. Other sizes are not played |
+| Developer test interface (`DevTestApi`) | Interface only. No implementation was supplied |
+| Gifts | Read from the screen and counted as three points |
+| Power cards | Soldier and masked man only, on by default (Settings). The opponent's phoenix and penguin are expected by the search. **The bot has not yet used a card successfully in the real game.** In simulated 5x5 games against a phoenix the soldier was worth about 11 points. The soldier was tested on an emulator with a test game, not yet in the real game. Other cards are never used (`docs/SPECIAL_MECHANICS.md`) |
+| Hearts, spiders, beetles | **Not implemented** |
+
+## Install
+Needs Android 10 or later.
+
+```
+adb install app/build/outputs/apk/debug/app-arm64-v8a-debug.apk    # most phones
+```
+
+Use `app-x86_64-debug.apk` on an Intel emulator, or `app-universal-debug.apk` if unsure.
+For play use `assembleRelease` (much faster); it is signed with the debug key, for sideloading only.
+
+## Permissions
+| Permission | Why |
+|---|---|
+| Screen capture (asked at every session) | Read the screen |
+| Accessibility service | Tap or drag, know which app is in front, volume-down emergency stop |
+| Notifications | Pause, Resume and Emergency stop controls |
+| Foreground service | Keep the session running while the game is open |
+
+There is no internet permission, and app data is excluded from backup. On Android 13+, a sideloaded app
+may need **Settings > Apps > Autobot > Allow restricted settings** before the accessibility service can
+be enabled.
+
+## First use
+1. Press **START**. It asks, one at a time, for anything missing: the game (picked automatically if one
+   installed app is named like Dots and Boxes), agreement to use it in friendly matches only,
+   accessibility, notifications, then screen capture.
+2. Open a Friendly Challenge match. Autobot plays your turns and keeps waiting for the next match.
+
+Screen recognition and board colors are built in for 300 Mind (`ColorScreenClassifier`,
+`DetectorProfile.THREE_HUNDRED_MIND`). The theme's box colors are measured from each screen, so an unseen theme should be read without changes
+(tested on three real themes and on recolored captures). The newest line blinks; its darker phases count as drawn. A board
+that changes (a line removed) is accepted after three identical readings. Stop with **STOP**, the notification action, or volume-down.
+
+## Safety behavior
+- Sends input only when the authorized app is in front, the screen is confidently your turn, and two
+  board readings agree. It reads the screen again after choosing a move, and checks that the area
+  around the target has not changed just before the input.
+- A move that cannot be confirmed is not resent at once; the board is read again. The third
+  unconfirmed move in a row stops the session.
+- Stops after 10 minutes on an unrecognized screen or other wait, and on unconfirmed moves, maximum runtime, battery at 5% without a charger, or
+  severe heat.
+
+## Limitations
+- It never presses Play or starts a match. The user opens each one.
+- Layout positions were measured at 1080 x 2400; other screen shapes may not be recognized.
+- A line still appearing, or a moving effect over the board, makes it wait.
+- Wins and losses are usually recorded as **UNKNOWN**, so win percentage is not meaningful yet.
+- "Recognition confidence" is shown instead of accuracy, which has not been measured.
+- On the power-up screen you choose manually.
+- Except for gifts the engine assumes standard rules, and of the opponent's cards it foresees only the phoenix and the penguin. An opponent who uses that well usually wins the board.
+- Thinking takes up to 1.5 seconds per move, 2.5 once few safe lines are left; forced moves are played at once.
+- An emergency stop during a search takes effect when the search ends (up to 2.5 s); no move is sent.
+- Locking the phone ends the session, because Android stops the screen capture. Press START again.
+- The session ends at the time limit (120 minutes by default) and a notification says why it ended.
+- A log and pictures of unreadable boards (at most 40), and pictures around the use of a card (at most 120), are kept on the phone in
+  `Android/data/com.mindinventory.autobot/files/diagnostics`. They show the game screen, including player names.
+- Rotating the screen after the game has been read stops the session.
+- A notification banner or a dialog from the game itself is only detected if it changes the area
+  around the target before the tap.
+- The bundled OpenCV 4.9.0 native library is not 16 KB page aligned, which affects some newer devices.
+- Volume-down stop was not re-tested on this build (the emulator cannot inject it).
+- Not verified on devices: drag gesture, battery and heat stops, maximum runtime, Android 10-14 and 16.
+
+## Build and test
+Needs JDK 17 and the Android SDK (platform 36). Set `sdk.dir` in `local.properties`.
+
+```
+export JAVA_HOME=/path/to/jdk-17
+./gradlew test testDebugUnitTest     # both are needed
+./gradlew assembleDebug
+```
+
+Screenshot fixtures (they contain player names; blur before sharing) are in
+`vision/classification/src/test/resources/fixtures/`.
+
+Project rules are in `CLAUDE.md`.

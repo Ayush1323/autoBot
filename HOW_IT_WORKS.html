@@ -1,0 +1,290 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>How Autobot works</title>
+<meta name="claude:search" content="A simple explainer of Autobot, an Android app that plays Dots and Boxes by itself. A small playable board shows one turn in five steps: look, read, think, check, tap. Below are the main trick of the game, the parts of the app, the algorithms with a second live board that plays quick games, how it was built, results and limits. Looks like squared notebook paper with blue and red ink.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:wght@400;700&family=Shantell+Sans:wght@600;700&display=swap">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#10143a);--grid:light-dark(#d9e6fa,#1b2258);--ink:light-dark(#141c4d,#eceffe);--blue:light-dark(#1d3fbb,#8ea6ff);--red:light-dark(#d1213a,#ff7d8c);--field:light-dark(#1d3fbb,#263796);--soft:light-dark(#4d5684,#b9c1ee);--line:light-dark(#b9c8ea,#3a4585)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.55 "Atkinson Hyperlegible",Verdana,sans-serif;overflow-x:clip}
+h1,h2,h3{font-family:"Shantell Sans","Comic Sans MS",cursive;line-height:1.1;margin:0;text-wrap:balance}
+h1{font-size:clamp(33px,5vw,50px)}h2{font-size:clamp(27px,3.6vw,38px);margin-bottom:12px}h3{font-size:20px}
+p{margin:0 0 12px;max-width:66ch}
+.band{padding:clamp(34px,5vw,68px) max(5vw,16px)}.in{max-width:1160px;margin:auto}
+.paper{background:linear-gradient(var(--grid) 1px,transparent 1px) 0 0/26px 26px,linear-gradient(90deg,var(--grid) 1px,transparent 1px) 0 0/26px 26px,var(--bg)}
+.field{background:var(--field);color:#fff}
+.two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:clamp(22px,4vw,56px);align-items:center}
+.hero{grid-template-columns:minmax(0,1.05fr) minmax(0,.95fr)}
+#steps{list-style:none;margin:20px 0 0;padding:0}
+#steps li{padding:9px 14px;border-radius:10px;border:2px solid transparent}
+#steps li b{font:700 19px "Shantell Sans",cursive;margin-right:6px}
+#steps li.on{background:var(--field);color:#fff}
+.phone{background:var(--ink);border-radius:34px;padding:12px;max-width:430px;margin:auto;width:100%}
+:root[data-theme=dark] .phone{background:#060822}
+.screen{background:var(--bg);border-radius:24px;padding:14px 14px 16px}
+.score{display:flex;justify-content:space-between;font-weight:700}.score span:first-child{color:var(--blue)}.score span:last-child{color:var(--red)}
+svg{display:block;width:100%;height:auto}
+#say{min-height:3.2em;margin:6px 0 12px;line-height:1.45}
+.row{display:flex;flex-wrap:wrap;gap:8px}
+button{font:700 16px "Atkinson Hyperlegible",Verdana,sans-serif;min-height:44px;padding:8px 16px;border-radius:10px;border:2px solid var(--blue);background:transparent;color:var(--blue);cursor:pointer;flex:1 1 auto}
+button.main{background:var(--field);border-color:var(--field);color:#fff}button:disabled{opacity:.45;cursor:default}
+:focus-visible{outline:3px solid var(--red);outline-offset:2px}
+.hit{cursor:pointer}.hit:hover line,.hit:focus-visible line{stroke:var(--red);stroke-opacity:.55}
+.small{font-size:15px;color:var(--soft)}
+.play{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px 18px;align-items:center;padding:18px 0;border-top:2px solid #ffffff55}
+.play p{margin:0}.play strong{font:700 40px "Shantell Sans",cursive;white-space:nowrap}
+.chain{display:flex;flex-wrap:wrap;gap:16px;grid-column:1/-1}
+.chain div{display:flex;border:3px solid #fff}
+.chain i{width:clamp(30px,8.4vw,52px);aspect-ratio:1;display:grid;place-items:center;font:700 15px "Atkinson Hyperlegible",sans-serif;color:#fff}
+.chain i+i{border-left:2px dashed #ffffff88}.a{background:#0f2470}.b{background:#c21c35}
+table{width:100%;border-collapse:collapse}th{text-align:left;font-size:15px;color:var(--soft)}
+td,th{padding:10px 12px 10px 0;border-bottom:1px solid var(--line);vertical-align:top}td:first-child{font-weight:700}
+figure{margin:0}figcaption{margin-top:10px}
+.build{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:0 36px;margin:20px 0 0;padding:0;list-style:none}
+.build li{border-top:3px solid var(--blue);padding:14px 0 24px}.build p{margin:4px 0 0}
+.res{display:grid;grid-template-columns:auto minmax(0,1fr);gap:9px 18px;align-items:center;margin:18px 0}
+.res div{display:flex;flex-wrap:wrap;gap:6px}.res i{font-style:normal;font-weight:700;font-size:15px;padding:5px 11px;border-radius:7px;background:var(--field);color:#fff}.res i.l{background:#fff;color:#b3152c}
+.card{background:var(--bg);border:2px solid var(--line);border-radius:18px;padding:20px 22px}.card .small{margin:2px 0 10px}.card button{padding-inline:8px}.card tr:last-child td{border-bottom:0}
+ul.plain{margin:0;padding-left:20px}ul.plain li{margin-bottom:9px}
+.qa{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:26px 48px;margin-top:22px}.qa p{margin:6px 0 0}
+@media(max-width:760px){.two,.hero,.build,.qa{grid-template-columns:minmax(0,1fr)}.play strong{font-size:32px}}
+@media(max-width:600px){.stack thead{display:none}.stack tr{display:grid;padding-block:10px;border-bottom:1px solid var(--line)}.stack td{border:0;padding:2px 0}}
+</style></head><body>
+
+<section class="band paper"><div class="in two hero">
+<div>
+<h1>How Autobot plays Dots &amp; Boxes</h1>
+<p style="margin-top:16px">Autobot is an Android app. It plays the way a person does: it looks at the screen, finds the best line and taps it. It never touches the inside of the game.</p>
+<p>Every turn has the same five steps. Press <b>Next step</b> to see one turn.</p>
+<ol id="steps">
+<li><b>Look.</b> Take a picture of the screen.</li>
+<li><b>Read.</b> Find the dots, the drawn lines and who owns each box.</li>
+<li><b>Think.</b> Work out how the game ends after each possible line.</li>
+<li><b>Check.</b> Look again. Is it still my turn, on the same board?</li>
+<li><b>Tap.</b> Tap the line, then wait until it shows on the screen.</li>
+</ol>
+</div>
+<div class="phone"><div class="screen">
+<div class="score"><span id="me"></span><span id="you"></span></div>
+<svg id="board" viewBox="0 0 360 360" role="group" aria-label="Demo board with nine boxes"></svg>
+<p id="say" aria-live="polite"></p>
+<div class="row"><button class="main" id="next">Next step</button><button id="turn">Whole turn</button><button id="fresh">New board</button></div>
+</div></div>
+</div></section>
+
+<section class="band field"><div class="in">
+<h2>The trick: give two boxes to win more</h2>
+<p>If you close a box, you must draw another line. So taking everything can hurt you: after the last box you have to open the next group for the other player. Here are two groups of four boxes, and the other player has just opened the first group.</p>
+<div class="play"><p><b>Beginner:</b> takes all four, then has to open the second group.</p><strong>4 – 4</strong>
+<div class="chain"><div><i class="a">bot</i><i class="a">bot</i><i class="a">bot</i><i class="a">bot</i></div><div><i class="b">other</i><i class="b">other</i><i class="b">other</i><i class="b">other</i></div></div></div>
+<div class="play"><p><b>Autobot:</b> takes two and leaves two. The other player takes those two and must open the second group.</p><strong>6 – 2</strong>
+<div class="chain"><div><i class="a">bot</i><i class="a">bot</i><i class="b">other</i><i class="b">other</i></div><div><i class="a">bot</i><i class="a">bot</i><i class="a">bot</i><i class="a">bot</i></div></div></div>
+<p style="margin:10px 0 0">The bot calculates every time whether giving two boxes is worth it.</p>
+</div></section>
+
+<section class="band"><div class="in">
+<h2>The app has eyes, a brain and a hand</h2>
+<p>Each part does one job and can be tested alone. A boss in the middle says who works next.</p>
+<div class="two" style="margin-top:22px">
+<figure><svg viewBox="0 0 360 430" role="img" aria-label="The game screen sends pictures to the eyes, the eyes send the board to the boss, the boss asks the brain for the best line, and the hand taps it in the game" style="max-width:480px;margin:auto" fill="none" stroke="currentColor" stroke-width="2" font-family="Atkinson Hyperlegible,Verdana,sans-serif">
+<defs><marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="currentColor" stroke="none"/></marker></defs>
+<rect x="10" y="8" width="340" height="54" rx="10"/><rect x="10" y="128" width="140" height="58" rx="10"/><rect x="210" y="128" width="140" height="58" rx="10"/>
+<rect x="60" y="248" width="240" height="58" rx="10" style="fill:var(--field);stroke:var(--field)"/><rect x="10" y="366" width="140" height="56" rx="10"/><rect x="210" y="366" width="140" height="56" rx="10"/>
+<g marker-end="url(#ar)"><path d="M80 62V126"/><path d="M280 128V64"/><path d="M95 186V246"/><path d="M265 248V188"/><path d="M85 306V364"/><path d="M120 366V308"/><path d="M280 306V364"/></g>
+<g fill="currentColor" stroke="none" text-anchor="middle" font-size="17" font-weight="700"><text x="180" y="41">Game on the screen</text><text x="80" y="163">Eyes</text><text x="280" y="163">Hand</text><text x="180" y="283" style="fill:#fff">Boss</text><text x="80" y="400">Brain</text><text x="280" y="400">Diary</text></g>
+<g fill="currentColor" stroke="none" font-size="14"><text x="90" y="99">pictures</text><text x="270" y="99" text-anchor="end">tap</text><text x="105" y="221">the board</text><text x="255" y="221" text-anchor="end">tap here</text><text x="76" y="340" text-anchor="end">best line?</text><text x="130" y="340">this one</text><text x="290" y="340">results</text></g>
+</svg></figure>
+<table class="stack"><thead><tr><th>Part</th><th>What it does</th><th>Made with</th></tr></thead><tbody>
+<tr><td>Eyes</td><td>Find the grid of dots, then look at the color and shape between every two dots. They also read whose turn it is and which power cards are ready.</td><td>Android screen capture, OpenCV</td></tr>
+<tr><td>Brain</td><td>Knows the rules, chooses the line and decides when a power card helps.</td><td>Our own Kotlin code</td></tr>
+<tr><td>Boss</td><td>Runs the five steps, waits for the other player and stops when something is wrong.</td><td>Kotlin coroutines</td></tr>
+<tr><td>Hand</td><td>Taps the middle of the chosen line.</td><td>Android accessibility service</td></tr>
+<tr><td>Diary</td><td>Saves results, and pictures of screens the bot could not read.</td><td>Room database, files on the phone</td></tr>
+<tr><td>Screen with START</td><td>One button to begin. Android asks for permission to see the screen each time.</td><td>Jetpack Compose</td></tr>
+</tbody></table>
+</div></div></section>
+
+<section class="band paper"><div class="in">
+<h2>The algorithms it uses</h2>
+<p>An algorithm is a fixed list of steps. Autobot uses well-known ones. There is no neural network, and it does not learn by itself.</p>
+<div class="two" style="align-items:start;margin-top:26px">
+<div class="card"><h3>Play many quick games</h3>
+<p class="small">Monte Carlo tree search</p>
+<p>Used while many lines are free. The bot plays a line, finishes the game quickly in its head and notes the result. Good lines get more games. In the end it draws the line with the most games.</p>
+<p>Try it: each number shows how many quick games started with that line.</p>
+<svg id="mc" viewBox="0 0 360 360" role="img" aria-label="Demo board for quick games" style="max-width:380px;margin:auto"></svg>
+<p id="mcsay" aria-live="polite" style="min-height:4.8em;margin:8px 0 12px"></p>
+<div class="row"><button id="mc1">1 game</button><button class="main" id="mc100">100 games</button><button id="mc2000">2,000 games</button><button id="mcnew">New board</button></div>
+</div>
+<div style="display:grid;gap:22px">
+<div class="card"><h3>Check every ending</h3>
+<p class="small">Minimax with alpha-beta pruning</p>
+<p>Used when few lines are left. The bot expects the other player to answer with the move that is worst for the bot.</p>
+<svg viewBox="0 0 420 250" role="img" aria-label="Line A can end +5 or +3, so it is worth +3. Line B can already end −1, so its other ending is skipped. The bot draws line A." fill="none" stroke="currentColor" stroke-width="2" font-family="Atkinson Hyperlegible,Verdana,sans-serif">
+<path d="M190 44L110 96M110 134L60 188M110 134L160 188M310 134L260 188"/><path d="M230 44L310 96"/><path d="M110 96L190 44" style="stroke:var(--blue)" stroke-width="6"/><path d="M310 134L360 188" stroke-dasharray="3 7" style="stroke:var(--soft)"/>
+<rect x="130" y="8" width="160" height="38" rx="9" style="fill:var(--bg)"/><rect x="35" y="96" width="150" height="38" rx="9" style="fill:var(--field);stroke:var(--field)"/><rect x="235" y="96" width="150" height="38" rx="9" style="fill:var(--bg)"/>
+<rect x="30" y="188" width="60" height="36" rx="9" style="fill:var(--bg)"/><rect x="130" y="188" width="60" height="36" rx="9" style="fill:var(--bg)"/><rect x="230" y="188" width="60" height="36" rx="9" style="fill:var(--bg)"/><rect x="326" y="188" width="72" height="36" rx="9" stroke-dasharray="3 6" style="fill:var(--bg);stroke:var(--soft)"/>
+<g fill="currentColor" stroke="none" text-anchor="middle" font-size="16" font-weight="700"><text x="210" y="33">Bot’s turn</text><text x="110" y="121" style="fill:#fff">Line A: +3</text><text x="310" y="121">Line B: −1 or less</text><text x="60" y="212">+5</text><text x="160" y="212">+3</text><text x="260" y="212">−1</text><text x="362" y="212" font-weight="400" font-size="15" style="fill:var(--soft)">skipped</text></g>
+</svg>
+<p style="margin:10px 0 0">Line B can already end at −1, so line A is better. The rest of B is not checked. Skipping like this saves a lot of time.</p>
+</div>
+<div class="card"><h3>Solve the groups once</h3>
+<p class="small">Dynamic programming</p>
+<p style="margin:0">Near the end only groups of boxes are left. The bot solves small sets of groups, remembers the answers and uses them for bigger sets. This is how it knows when to give two boxes.</p>
+</div>
+<div class="card"><h3>How they work together</h3>
+<p style="margin:8px 0 0">First the bot tries for a moment to check every ending. If there are too many, one thread keeps checking while three threads play quick games. If the check finishes, its answer is exact and the bot uses it. If not, the quick games decide. This takes up to 1.5 seconds, or 2.5 seconds when the turn decides the game.</p>
+</div>
+</div></div>
+<div class="card" style="margin-top:22px"><h3 style="margin-bottom:8px">Which algorithm does which job</h3>
+<table class="stack"><thead><tr><th>Job</th><th>Algorithm</th><th>In simple words</th></tr></thead><tbody>
+<tr><td>Find the dots</td><td>Morphological opening and connected components (OpenCV)</td><td>Keep only the pale pixels, rub out the thin lines and collect the round spots that are left.</td></tr>
+<tr><td>Build the grid</td><td>Flood fill with median spacing</td><td>Walk from dot to dot in equal steps. Ignore what does not fit.</td></tr>
+<tr><td>Read the lines</td><td>Color and shape check</td><td>Look at 21 points between two dots. Is it a line color, or a wide band?</td></tr>
+<tr><td>See whose turn it is</td><td>Color matching</td><td>The bar is green on the bot’s turn and pink on the other player’s turn.</td></tr>
+<tr><td>Recognize a card</td><td>Nearest color match</td><td>Compare the average colors of the card with the cards it knows.</td></tr>
+<tr><td>Choose a line, early</td><td>Monte Carlo tree search (UCT)</td><td>Play many quick games. Good lines get more games.</td></tr>
+<tr><td>Choose a line, late</td><td>Minimax with alpha-beta pruning, iterative deepening and a transposition table</td><td>Check the endings step by step, skip what cannot matter and remember boards already seen.</td></tr>
+<tr><td>Play the last groups</td><td>Dynamic programming</td><td>Solve small sets of groups once and use the answers again.</td></tr>
+<tr><td>Use a power card</td><td>Simulation</td><td>Play the rest of the board quickly in its head. Use the card now if waiting would not bring more.</td></tr>
+<tr><td>Know what to do next</td><td>State machine</td><td>The app is always in one state, such as waiting, thinking or tapping. Only some changes are allowed.</td></tr>
+</tbody></table></div>
+</div></section>
+
+<section class="band"><div class="in two" style="align-items:start">
+<div><h2>If it is not sure, it does not tap</h2><p>A wrong tap can lose a match, so waiting is better. Before a tap, all of these must be true:</p></div>
+<ul class="plain">
+<li>The right game is open in front.</li>
+<li>The screen clearly shows “your turn”.</li>
+<li>The board was read without doubt, two times, with the same result.</li>
+<li>After thinking, the board is still the same.</li>
+<li>Nothing moved around the target just before the tap.</li>
+</ul>
+</div></section>
+
+<section class="band paper"><div class="in">
+<h2>How it was built</h2>
+<p>The brain came first, because it can be tested on a computer without a phone. The phone parts came last.</p>
+<ol class="build">
+<li><h3>Rules</h3><p>Write the game as data: dots, lines, boxes, owners and whose turn it is.</p></li>
+<li><h3>Brain</h3><p>Write the search. Compare it with a full calculation on small boards, where the right answer is known.</p></li>
+<li><h3>Eyes</h3><p>Teach the app to read real screenshots. Each hard screenshot becomes a test, so an old mistake cannot come back unseen.</p></li>
+<li><h3>Boss</h3><p>Practice whole matches against a pretend game: slow screens, lost taps, a pause in the middle.</p></li>
+<li><h3>Android app</h3><p>Connect screen capture, tapping, the START button and the stop button.</p></li>
+<li><h3>Real matches</h3><p>Play, read the diary, find the mistake, fix it, run all tests, play again. Version 0.5.4 passed all 208 tests.</p></li>
+</ol>
+</div></section>
+
+<section class="band field"><div class="in two" style="align-items:start">
+<div><h2>13 of 16 recorded matches won</h2>
+<p>All recorded matches from version 0.4.0 to 0.5.4, played on one phone on 25 December 2026. The numbers are the final scores, the bot first. This is too few to promise a win rate.</p>
+<div class="res" id="res"></div></div>
+<div><h2>What it cannot do yet</h2>
+<ul class="plain">
+<li>It cannot promise a win. A strong player with good power cards can beat it.</li>
+<li>It uses two power cards, the soldier and the masked man. Other cards are left alone until we know exactly what they do.</li>
+<li>In the new disco arena, boxes are worth +4, +3, +2 or −1 points. The bot won there 41–16 without knowing that. Reading the points works in tests; using them to think is still being built and is not on the phone.</li>
+<li>It does not start matches. A person opens each one.</li>
+<li>It was only tested on one phone in real matches. Other screen shapes may not work.</li>
+</ul></div>
+</div></section>
+
+<section class="band"><div class="in">
+<h2>Questions people ask</h2>
+<div class="qa">
+<div><h3>Is this AI like ChatGPT?</h3><p>No. It is a game-playing search, the same family of methods as classic chess programs. It runs on the phone, and the app has no internet permission.</p></div>
+<div><h3>Does it change or hack the game?</h3><p>No. It only sees the screen and taps, and only in a game you are allowed to automate.</p></div>
+<div><h3>Does it pretend to be a human?</h3><p>No. It is a test tool. It has no code to hide or to look like a person.</p></div>
+<div><h3>Why does it look at the screen and not at the game’s data?</h3><p>Because then the game does not have to be changed. The price is that animations and new designs can confuse it, so it has to check carefully.</p></div>
+</div></div></section>
+
+<script>
+{
+const $=i=>document.getElementById(i),FULL=(1<<24)-1,STARTS=[5417187,3779591,12886762,9455545];
+const boxes=[];for(let r=0;r<3;r++)for(let c=0;c<3;c++)boxes.push([r*3+c,r*3+c+3,12+r*4+c,13+r*4+c]);
+const P=k=>45+90*k,ends=e=>e<12?[P(e%3),P(e/3|0),P(e%3+1),P(e/3|0)]:[P((e-12)%4),P((e-12)/4|0),P((e-12)%4),P(((e-12)/4|0)+1)];
+const memo=new Map(),closed=(m,e)=>boxes.flatMap((b,i)=>b.includes(e)&&b.every(x=>x===e||m>>x&1)?[i]:[]);
+const after=(m,e)=>{const n=closed(m,e).length,v=value(m|1<<e);return n?n+v:-v};
+function value(m){if(m===FULL)return 0;if(memo.has(m))return memo.get(m);let b=-99;for(let e=0;e<24;e++)if(!(m>>e&1))b=Math.max(b,after(m,e));memo.set(m,b);return b}
+let s;
+const start=k=>({k,m:STARTS[k],by:{},own:Array(9).fill(0),step:0,bot:true,last:-1,again:false});
+const free=()=>[...Array(24).keys()].filter(e=>!(s.m>>e&1)),count=p=>s.own.filter(o=>o===p).length,lead=()=>count(1)-count(2);
+const best=()=>free().reduce((a,e)=>after(s.m,e)>after(s.m,a)?e:a);
+const signed=n=>n>0?'+'+n:n<0?'−'+-n:'0';
+function draw(e,p){const won=closed(s.m,e);s.m|=1<<e;s.by[e]=p;won.forEach(i=>s.own[i]=p);s.last=e;return won.length}
+function next(){
+ if(!s.bot||s.m===FULL)return;
+ if(s.step<4){s.step++;if(s.step===4){s.pick=best();s.again=draw(s.pick,1)>0}}
+ else{s.step=0;s.bot=s.again}
+ if(s.m===FULL)s.bot=true;show()}
+function mine(e){if(s.bot)return;if(!draw(e,2)){s.bot=true;s.step=0}show()}
+function text(){
+ const over=s.m===FULL,l=lead();
+ if(over)return l>0?`Game over. The bot wins ${count(1)}–${count(2)}.`:`Game over. You win ${count(2)}–${count(1)}!`;
+ if(!s.bot)return s.last>=0&&s.by[s.last]===2?'You closed a box, so you draw again. Tap a free line.':'Your turn. You are red. Tap any free line.';
+ return ['The bot takes a picture. For now it is only colored pixels.',
+  `Now it is data: ${24-free().length} of 24 lines are drawn, boxes ${count(1)}–${count(2)}.`,
+  `Each number is the final lead if the bot draws that line. The best is ${signed(l+after(s.m,best()))}.`,
+  'Same board, and still my turn. The bot may tap.',
+  s.again?'It taps. It closed a box, so it draws again.':'It taps, and the line shows on the screen. Turn finished.'][s.step]}
+function show(){
+ const f=free(),b=s.bot&&f.length&&s.step>1&&s.step<4?best():-1;let h='';
+ s.own.forEach((o,i)=>{if(o)h+=`<rect x="${P(i%3)+7}" y="${P(i/3|0)+7}" width="76" height="76" rx="6" style="fill:var(--${o===1?'blue':'red'})" opacity=".8"/>`});
+ for(let e=0;e<24;e++){const[a,c,d,g]=ends(e),L=x=>`<line x1="${a}" y1="${c}" x2="${d}" y2="${g}" stroke-linecap="round" ${x}/>`;
+  if(s.m>>e&1)h+=L(`style="stroke:var(--${s.by[e]===1?'blue':s.by[e]===2?'red':'ink'})" stroke-width="${e===s.last?11:8}"`);
+  else{h+=L('style="stroke:var(--line)" stroke-width="3" stroke-dasharray="1 9"');if(e===b)h+=L('style="stroke:var(--blue)" stroke-width="9" stroke-opacity=".45"')}}
+ for(let r=0;r<4;r++)for(let c=0;c<4;c++){h+=`<circle cx="${P(c)}" cy="${P(r)}" r="9" style="fill:var(--ink)"/>`;if(s.bot&&s.step===1)h+=`<circle cx="${P(c)}" cy="${P(r)}" r="16" fill="none" stroke-width="3" style="stroke:var(--red)"/>`}
+ if(s.bot&&s.step===2)f.forEach(e=>{const[a,c,d,g]=ends(e),v=signed(lead()+after(s.m,e)),x=(a+d)/2,y=(c+g)/2;h+=`<rect x="${x-19}" y="${y-14}" width="38" height="28" rx="8" style="fill:var(--${e===b?'field':'bg'});stroke:var(--${e===b?'field':'line'})" stroke-width="2"/><text x="${x}" y="${y+6}" text-anchor="middle" font-size="17" font-weight="700" style="fill:${e===b?'#fff':'var(--ink)'}">${v}</text>`});
+ if(s.bot&&f.length&&(s.step===0||s.step===3))h+=`<path d="M8 50V8H50M310 8H352V50M352 310V352H310M50 352H8V310" fill="none" stroke-width="5" style="stroke:var(--red)"/>`;
+ if(s.bot&&s.step===4&&s.last>=0){const[a,c,d,g]=ends(s.last);h+=`<circle cx="${(a+d)/2}" cy="${(c+g)/2}" r="24" fill="none" stroke-width="4" style="stroke:var(--red)"/>`}
+ if(!s.bot)f.forEach(e=>{const[a,c,d,g]=ends(e),q=e<12?`row ${(e/3|0)+1}, across ${e%3+1}`:`column ${(e-12)%4+1}, down ${((e-12)/4|0)+1}`;h+=`<g class="hit" data-e="${e}" tabindex="0" role="button" aria-label="Draw line, ${q}"><line x1="${a}" y1="${c}" x2="${d}" y2="${g}" stroke="transparent" stroke-width="34"/></g>`});
+ $('board').innerHTML=h;$('me').textContent='Bot '+count(1);$('you').textContent='You '+count(2);$('say').textContent=text();
+ [...$('steps').children].forEach((li,i)=>li.classList.toggle('on',s.bot&&i===s.step&&(f.length>0||i===4)));
+ $('next').disabled=$('turn').disabled=!s.bot||!f.length}
+$('next').onclick=next;
+$('turn').onclick=()=>{do next();while(s.bot&&s.m!==FULL)};
+$('fresh').onclick=()=>{s=start((s.k+1)%STARTS.length);show()};
+$('board').onclick=e=>{const g=e.target.closest('.hit');if(g)mine(+g.dataset.e)};
+$('board').onkeydown=e=>{const g=e.target.closest('.hit');if(g&&(e.key==='Enter'||e.key===' ')){e.preventDefault();mine(+g.dataset.e)}};
+$('res').innerHTML=[['0.4.0 and 0.4.1',['19–16','23–12','19–16','20–15','27–8'],['lost 16–19']],['0.5.0',['24–11'],[]],['0.5.1',['33–12'],['lost, joined at 2–13']],['0.5.2',['29–16','won'],['lost 17–28']],['0.5.3',['25–20','32–13'],[]],['0.5.4',['26–19','41–16'],[]]]
+ .map(([v,w,l])=>`<b>${v}</b><div>${w.map(x=>`<i>${x}</i>`).join('')}${l.map(x=>`<i class="l">${x}</i>`).join('')}</div>`).join('');
+// Second board: a small Monte Carlo tree search, built like the one in the app.
+const MC=[9529096,667188,4293333,13116039],open=m=>[...Array(24).keys()].filter(e=>!(m>>e&1)),any=a=>a[Math.random()*a.length|0];
+const safe=(m,e)=>boxes.every(b=>!b.includes(e)||b.filter(x=>m>>x&1).length<2),closing=m=>open(m).filter(e=>closed(m,e).length);
+const gift=m=>{let n=0;for(let w;(w=closing(m)).length;m|=1<<w[0])n+=closed(m,w[0]).length;return n};
+const sensible=m=>{const f=open(m),w=closing(m);return !f.some(e=>safe(m,e))?[]:w.length?w:f.filter(e=>safe(m,e)||gift(m|1<<e)<3)};
+const node=(m,bot)=>({m,bot,n:0,sum:0,kids:sensible(m).sort(()=>Math.random()-.5).map(e=>({e,n:0}))});
+const ucb=(at,k)=>{const q=k.to.sum/k.to.n;return(at.bot?q:1-q)+.4*Math.sqrt(Math.log(at.n)/k.n)};
+function quick(root){
+ let at=root,m=root.m,bot=true,net=0;const path=[root];
+ const play=e=>{const w=closed(m,e).length;m|=1<<e;net+=bot?w:-w;if(!w)bot=!bot};
+ while(at.kids.length){let k=at.kids.find(k=>!k.n);const fresh=!!k;k??=at.kids.reduce((a,b)=>ucb(at,b)>ucb(at,a)?b:a);
+  play(k.e);k.n++;at=k.to??=node(m,bot);path.push(at);if(fresh)break}
+ for(let f;(f=open(m).filter(e=>safe(m,e))).length;){const w=closing(m);play(any(w.length?w:f))}
+ net+=bot?value(m):-value(m);
+ path.forEach(x=>{x.n++;x.sum+=.5+.5*Math.tanh(net/8)});return net}
+let mi=0,tree=node(MC[0],true),lastNet=0;
+function mcShow(){
+ const m=tree.m,N=tree.n,top=tree.kids.reduce((a,k)=>k.n>a.n?k:a),num=n=>n.toLocaleString('en-US');let h='',tags='';
+ for(let e=0;e<24;e++){const[a,c,d,g]=ends(e),k=tree.kids.find(k=>k.e===e),L=x=>`<line x1="${a}" y1="${c}" x2="${d}" y2="${g}" stroke-linecap="round" ${x}/>`;
+  if(m>>e&1){h+=L('style="stroke:var(--ink)" stroke-width="8"');continue}
+  h+=L('style="stroke:var(--line)" stroke-width="3" stroke-dasharray="1 9"');
+  if(!k||!k.n)continue;
+  h+=L(`style="stroke:var(--blue)" stroke-opacity=".5" stroke-width="${3+13*k.n/N}"`);
+  const on=k===top&&N>1,t=num(k.n),w=18+t.length*9,x=(a+d)/2,y=(c+g)/2;
+  tags+=`<rect x="${x-w/2}" y="${y-13}" width="${w}" height="26" rx="8" style="fill:var(--${on?'field':'bg'});stroke:var(--${on?'field':'line'})" stroke-width="2"/><text x="${x}" y="${y+6}" text-anchor="middle" font-size="16" font-weight="700" style="fill:${on?'#fff':'var(--ink)'}">${t}</text>`}
+ for(let r=0;r<4;r++)for(let c=0;c<4;c++)h+=`<circle cx="${P(c)}" cy="${P(r)}" r="9" style="fill:var(--ink)"/>`;
+ $('mc').innerHTML=h+tags;
+ const b=(9+lastNet)/2,right=N&&after(m,top.e)===value(m);
+ $('mcsay').textContent=!N?'No games played yet. The bot does not know which line is good.':N===1?`One quick game: the bot ${b>4?'won':'lost'} ${b}–${9-b}. One game does not say much.`:
+  `${num(N)} games. The blue number is the favorite, with ${Math.round(100*top.n/N)}% of the games. `+(N<500?'It can still change.':right?`Checking every ending gives the same answer: this line is best (${signed(value(m))}).`:'Checking every ending prefers another line, so more games are needed.');
+ ['mc1','mc100','mc2000'].forEach(i=>$(i).disabled=N>=20000)}
+const many=n=>()=>{for(let i=0;i<n;i++)lastNet=quick(tree);mcShow()};
+$('mc1').onclick=many(1);$('mc100').onclick=many(100);$('mc2000').onclick=many(2000);
+$('mcnew').onclick=()=>{mi=(mi+1)%MC.length;tree=node(MC[mi],true);mcShow()};
+many(100)();
+const go=d=>{s=d&&d.own?d:start(0);if(!(d&&d.own))s.step=2;show()};
+const hot=window.claude?.hot;hot?.snapshot?.(()=>s);hot?.ready?hot.ready(go):go(hot?.data);
+}
+</script></body></html>

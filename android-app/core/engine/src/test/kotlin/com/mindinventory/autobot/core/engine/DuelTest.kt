@@ -2,11 +2,13 @@ package com.mindinventory.autobot.core.engine
 
 import com.mindinventory.autobot.core.models.BoardGeometry
 import com.mindinventory.autobot.core.models.BoardState
+import com.mindinventory.autobot.core.models.BoxId
 import com.mindinventory.autobot.core.models.Edge
 import com.mindinventory.autobot.core.models.Player
 import com.mindinventory.autobot.core.models.PowerCard
 import com.mindinventory.autobot.core.rules.CardRules
 import com.mindinventory.autobot.core.rules.Rules
+import com.mindinventory.autobot.core.rules.SkullRules
 import org.junit.Assume.assumeTrue
 import org.junit.Test
 import java.io.File
@@ -19,7 +21,7 @@ import kotlin.random.Random
 class DuelTest {
     private fun interface Chooser { fun move(state: BoardState): Edge }
 
-    private fun start(r: Random, gifts: Double, square: Int? = null, values: Boolean = false): BoardState {
+    private fun start(r: Random, gifts: Double, square: Int? = null, values: String? = null): BoardState {
         val g = if (square == null) BoardGeometry(8, 6) else BoardGeometry(square + 1, square + 1)
         val drawn = HashSet<Edge>()
         val lines = if (square == null) 18 + r.nextInt(7) else g.edgeCount / 4 + r.nextInt(3)
@@ -27,30 +29,89 @@ class DuelTest {
             if (drawn.size >= lines) break
             if (g.boxesOf(e).all { b -> g.edgesOf(b).count { it in drawn } < 2 }) drawn.add(e)
         }
-        return withGifts(BoardState(g, drawn), gifts, r).let { if (values) withValues(it, r) else it }
+        return withGifts(BoardState(g, drawn), gifts, r).let {
+            when (values) {
+                null -> it
+                "x" -> withMultipliers(it, r)
+                "+" -> withSums(it, r)
+                else -> withValues(it, r)
+            }
+        }
     }
 
     /** Final lead of ME in points. Rules.apply refuses illegal moves. */
-    private fun play(me: Chooser, opponent: Chooser, from: BoardState): Int {
+    private fun play(me: Chooser, opponent: Chooser, from: BoardState, holder: Player = Player.ME): Int {
         var s = from
-        var soldier = System.getenv("DUEL_SOLDIER") == "1"
+        val began = from.headStart
+        val cards = System.getenv("DUEL_CARDS").orEmpty().split(",").filter { it.isNotEmpty() }.map(PowerCard::valueOf).toMutableList()
         val judge = HybridEngine(Random(1))
+        // The dragon burns another corner each time, up to four times in the recorded matches.
+        val dragon = System.getenv("DUEL_DRAGON") != null
+        val fire = Random(from.occupied.hashCode())
+        var next = 30 + fire.nextInt(5)
+        val phoenixAt = 30 + Random(from.occupied.hashCode() + 1).nextInt(12)
+        var drawn = 0
+        var seen = 0
+        var last: Int? = null
         val advisor = CardAdvisor()
         while (!Rules.isGameOver(s)) {
-            if (s.toMove == Player.OPPONENT && s.opponentOpens > 0 && onlyChainsLeft(s)) {
-                s = usePhoenix(s)
+            val early = System.getenv("DUEL_PHOENIX") == "early"
+            if (s.toMove == Player.OPPONENT && s.opponentOpens > 0 && (onlyChainsLeft(s) || (early && s.occupied.size >= phoenixAt))) {
+                s = if (early) phoenix(s).copy(opponentOpens = 0) else usePhoenix(s)
                 continue
             }
-            if (soldier && s.toMove == Player.ME) {
+            if (cards.isNotEmpty() && s.toMove == holder) {
                 val rest = judge.chooseMove(s, SearchBudget(maxMillis = 20)).score
-                advisor.advise(s, listOf(PowerCard.SOLDIER), rest)?.let {
-                    s = CardRules.blast(s, it.box)
-                    soldier = false
+                val play = advisor.advise(s, cards, rest)
+                if (play != null) {
+                    if (System.getenv("DUEL_SHOW") != null) println("CARD ${play.card} gain ${play.gain} lead ${s.lead(holder)} rest $rest open ${s.geometry.boxCount - s.owners.size}")
+                    cards.remove(play.card)
+                    s = afterCard(s, play)
+                    continue
                 }
             }
+            val mover = s.toMove
+            val before = s.skulls
             s = Rules.apply(s, (if (s.toMove == Player.ME) me else opponent).move(s)).state
+            for (skull in before) if (skull in s.owners) s = burst(s, skull, fire).copy(toMove = mover)
+            drawn++
+            if (dragon && seen < 4 && drawn >= next) {
+                last = (0..3).filter { it != last }.random(fire)
+                s = burn(s, last)
+                next = 8 + fire.nextInt(18)
+                drawn = 0
+                seen++
+            }
         }
-        return s.score(Player.ME) - s.score(Player.OPPONENT)
+        return s.lead(Player.ME) - began
+    }
+
+    private fun afterCard(s: BoardState, play: CardPlay): BoardState = when (play.card) {
+        PowerCard.SOLDIER -> CardRules.blast(s, play.box)
+        PowerCard.MASKED_MAN -> CardRules.steal(s, play.box)
+        PowerCard.PENGUIN -> CardRules.deliver(s, play.box)
+        PowerCard.ARCHER -> CardRules.erase(s, setOf(play.line!!))
+        else -> CardRules.erase(s, CardRules.bullLines(s, play.card, play.box))
+    }
+
+    /** What follows when the box of [skull] is closed: see [SkullRules]. All numbers change, but not the score. */
+    private fun burst(s: BoardState, skull: BoxId, random: Random): BoardState {
+        val way = SkullRules.ways(s.geometry, skull).random(random)
+        val fresh = sums(s.geometry, random)
+        val next = CardRules.erase(s, way.lines)
+        val opened = next.copy(owners = next.owners - way.boxes.toSet(), specials = next.specials.filter { it.box != skull })
+        val changed = opened.copy(values = fresh)
+        return changed.copy(headStart = opened.lead(Player.ME) - changed.lead(Player.ME) + opened.headStart)
+    }
+
+    /** Erases the lines of a corner of two by three boxes, but not those shared with the rest of the board. */
+    private fun burn(s: BoardState, corner: Int): BoardState {
+        val rows = if (corner < 2) 0..2 else 4..6
+        val cols = if (corner % 2 == 0) 0..1 else 3..4
+        val lines = s.geometry.allBoxes().filter { it.row in rows && it.col in cols }.flatMap { s.geometry.edgesOf(it) }.filter { e ->
+            s.geometry.boxesOf(e).all { it.row in rows && it.col in cols }
+        }.toSet()
+        return s.copy(occupied = s.occupied - lines, owners = s.owners.filterKeys { it.row !in rows || it.col !in cols })
     }
 
     private fun onlyChainsLeft(s: BoardState) = Position(s).let { p ->
@@ -80,17 +141,19 @@ class DuelTest {
             )
             play(
                 engine(HybridEngine(Random(i), threads = 3), 5), engine(HybridEngine(Random(-i)), 5),
-                start(Random(i), 0.0, values = true).copy(opponentOpens = 3 * i),
+                start(Random(i), 0.0, values = if (i == 0) "x" else "disco").copy(opponentOpens = 3 * i),
             )
         }
     }
 
     /**
      * A measurement, not a check: DUEL=<pairs of games> ./gradlew :core:engine:test --tests '*DuelTest*' -i
-     * DUEL_VALUES=1 (boxes worth -1 to 4, which DUEL_OLD is not told), DUEL_GIFTS, DUEL_MILLIS, DUEL_OLD_MILLIS, DUEL_THREADS, DUEL_SQUARE (boxes per side) and DUEL_LEAD (this
+     * DUEL_VALUES=1 (boxes worth -1 to 4), x (row times column, each 1 to 3) or + (row plus column, with skulls), both not told to DUEL_OLD unless DUEL_BLIND=0, DUEL_GIFTS, DUEL_MILLIS, DUEL_OLD_MILLIS, DUEL_THREADS, DUEL_SQUARE (boxes per side) and DUEL_SEED (other boards), DUEL_LEAD (this
      * version's lead from earlier boards, not counted in the result) vary it. DUEL_OLD names a folder with the compiled classes of an earlier version to play against. With DUEL_PHOENIX=any or
      * best (chains opened by it) this version is the opponent, has the card (DUEL_OPENS=1: a penguin), and plays against DUEL_OLD or itself.
-     * DUEL_SOLDIER=1 adds a soldier card for the other side.
+     * With DUEL_PHOENIX=early it uses the card after 30 to 41 lines, as recorded in Mexico; DUEL_HIDE=1 then does not tell the other side of it.
+     * With DUEL_DRAGON=1 corners burn as in the arena with multipliers.
+     * DUEL_CARDS=SOLDIER,PENGUIN and so on gives these cards to this version.
      */
     @Test fun duel() {
         val pairs = System.getenv("DUEL")?.toIntOrNull()
@@ -106,18 +169,19 @@ class DuelTest {
         val square = System.getenv("DUEL_SQUARE")?.toInt()
         val lead = System.getenv("DUEL_LEAD")?.toInt() ?: 0
         val phoenix = System.getenv("DUEL_PHOENIX") != null
-        val values = System.getenv("DUEL_VALUES") != null
+        val values = System.getenv("DUEL_VALUES")
         val pool = Executors.newFixedThreadPool(maxOf(1, 5 / threads))
         val games = (0 until pairs!!).map { i ->
             pool.submit(Callable {
-                val s = start(Random(5000L + i), gifts, square, values)
+                val s = start(Random((System.getenv("DUEL_SEED")?.toLong() ?: 5000L) + i), gifts, square, values)
                 val me = engine(HybridEngine(Random(i), threads), millis)
                 if (phoenix) {
-                    val tested = earlier?.invoke() ?: engine(HybridEngine(Random(-i), threads), millis)
+                    val knows = earlier?.invoke() ?: engine(HybridEngine(Random(-i), threads), millis)
+                    val tested = if (System.getenv("DUEL_HIDE") == null) knows else Chooser { knows.move(it.copy(opponentOpens = 0)) }
                     val card = s.copy(opponentOpens = System.getenv("DUEL_OPENS")?.toInt() ?: BoardState.PHOENIX_OPENS)
                     listOf(play(tested, me, card), play(tested, me, card.copy(toMove = Player.OPPONENT)))
                 } else {
-                    listOf(play(me, opponent(), s.copy(headStart = lead)), -play(opponent(), me, s.copy(headStart = -lead)))
+                    listOf(play(me, opponent(), s.copy(headStart = lead)), -play(opponent(), me, s.copy(headStart = -lead), Player.OPPONENT))
                 }
             })
         }.flatMap { it.get() }

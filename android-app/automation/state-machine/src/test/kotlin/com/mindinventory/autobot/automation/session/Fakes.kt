@@ -76,7 +76,7 @@ class FakeAdapter(private val scope: TestScope) : GameAdapter {
     val cardsPlayed = mutableListOf<Pair<PowerCard, BoxId>>()
     var onCard: () -> ExecuteResult = { ExecuteResult.Sent }
 
-    override suspend fun playCard(card: PowerCard, box: BoxId, stillAllowed: () -> Boolean): ExecuteResult {
+    override suspend fun playCard(card: PowerCard, box: BoxId, line: Edge?, stillAllowed: () -> Boolean): ExecuteResult {
         cardsPlayed += card to box
         return onCard()
     }

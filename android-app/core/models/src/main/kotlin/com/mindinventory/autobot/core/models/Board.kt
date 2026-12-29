@@ -75,7 +75,7 @@ data class BoardGeometry(val dotRows: Int, val dotCols: Int) {
 }
 
 /** Board elements. Only the effect of GIFT is known; see docs/SPECIAL_MECHANICS.md. */
-enum class SpecialType { HEART, SPIDER, BEETLE, POWER_UP, GIFT, UNKNOWN }
+enum class SpecialType { HEART, SPIDER, BEETLE, POWER_UP, GIFT, SKULL, UNKNOWN }
 
 data class SpecialElement(val type: SpecialType, val box: BoxId?)
 
@@ -85,7 +85,7 @@ data class BoardState(
     val owners: Map<BoxId, Player> = emptyMap(),
     val toMove: Player = Player.ME,
     val specials: List<SpecialElement> = emptyList(),
-    /** Lead of [Player.ME] from earlier boards of the same match. */
+    /** Lead of [Player.ME] beyond what the boxes are worth now: from earlier boards, or from before their numbers changed. */
     val headStart: Int = 0,
     /** False if another board follows in this match, so that every point counts and not only who leads. */
     val lastBoard: Boolean = true,
@@ -94,9 +94,14 @@ data class BoardState(
      * [PHOENIX_OPENS] for a phoenix, [PENGUIN_OPENS] for a penguin.
      */
     val opponentOpens: Int = 0,
-    /** Points of boxes that the game shows a value for; may be negative. */
+    /** Points of boxes that the game shows a value for; may be negative. A box that loses its owner costs what it is worth then. */
     val values: Map<BoxId, Int> = emptyMap(),
+    /** Boxes under a turtle's shield. They keep their owner; what else it does is not known, so no card is used on them. */
+    val shielded: Set<BoxId> = emptySet(),
 ) {
+    /** Open boxes with a skull in them. */
+    val skulls: List<BoxId> get() = specials.mapNotNull { s -> s.box.takeIf { s.type == SpecialType.SKULL } }
+
     /** Points by which [player] leads the match. */
     fun lead(player: Player): Int =
         score(player) - score(player.other()) + if (player == Player.ME) headStart else -headStart

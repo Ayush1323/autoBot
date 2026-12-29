@@ -40,10 +40,10 @@ interface GameAdapter {
     suspend fun execute(move: Edge, stillAllowed: () -> Boolean = { true }): ExecuteResult
 
     /**
-     * Uses a power card of the player on [box], with the same checks as [execute] before each input.
+     * Uses a power card of the player on [box], or on [line] beside it, with the same checks as [execute] before each input.
      * Whether it had an effect has to be confirmed by observing the match.
      */
-    suspend fun playCard(card: PowerCard, box: BoxId, stillAllowed: () -> Boolean = { true }): ExecuteResult =
+    suspend fun playCard(card: PowerCard, box: BoxId, line: Edge? = null, stillAllowed: () -> Boolean = { true }): ExecuteResult =
         ExecuteResult.Rejected("Cards are not supported")
 
     /**

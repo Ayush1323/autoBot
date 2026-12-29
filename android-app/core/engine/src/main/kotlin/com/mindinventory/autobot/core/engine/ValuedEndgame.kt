@@ -26,6 +26,12 @@ internal class ValuedEndgame {
     private val wayAt = IntArray(MAX_BOXES + 1)
     private val sums = IntArray(MAX_BOXES + 1)
     private val run = IntArray(MAX_BOXES)
+    private var width = 0
+    private val both = IntArray((MAX_BOXES + 1) * (MAX_BOXES + 1))
+    private val before = IntArray(MAX_BOXES + 1)
+    private val behind = IntArray(MAX_BOXES + 1)
+    private val passBefore = IntArray(MAX_BOXES + 1)
+    private val passBehind = IntArray(MAX_BOXES + 1)
 
     /** A number for the chain or loop whose boxes are worth the first [n] of [points], in order. */
     fun part(points: IntArray, n: Int, loop: Boolean): Int {
@@ -121,29 +127,42 @@ internal class ValuedEndgame {
     private fun examine(points: IntArray, n: Int, loop: Boolean) {
         ways = 0
         mostStay = 0
+        if (!loop) {
+            System.arraycopy(points, 0, run, 0, n)
+            prepare(n)
+        }
         for (k in if (loop) 0 until n else 0..n) {
             val stays: Int
-            var passes: Int
+            var passes = IMPOSSIBLE
             if (loop) {
                 for (i in 0 until n) run[i] = points[(k + i) % n]
-                stays = closedGain(0, n)
+                prepare(n)
+                stays = closed(0, n)
                 passes = closedPass(n)
             } else {
-                // The boxes before the edge, from it outwards, and those behind it.
-                for (i in 0 until k) run[i] = points[k - 1 - i]
-                for (i in k until n) run[i] = points[i]
-                val before = openGain(0, k)
-                val behind = openGain(k, n)
-                stays = before + behind
-                val passBefore = openPass(0, k)
-                val passBehind = openPass(k, n)
-                passes = IMPOSSIBLE
-                if (passBefore != IMPOSSIBLE) passes = passBefore + behind
-                if (passBehind != IMPOSSIBLE) passes = maxOf(passes, passBehind + before)
+                stays = before[k] + behind[k]
+                if (passBefore[k] != IMPOSSIBLE) passes = passBefore[k] + behind[k]
+                if (passBehind[k] != IMPOSSIBLE) passes = maxOf(passes, passBehind[k] + before[k])
             }
             mostStay = maxOf(mostStay, stays)
             keep(k, stays, passes)
         }
+    }
+
+    /** Points for the player to move from an open chain, when staying on the move. Set by [open]. */
+    var openStay = 0
+        private set
+
+    /** The same when passing the turn on, or [IMPOSSIBLE]. */
+    var openPass = 0
+        private set
+
+    /** Examines a chain that can be taken now from its first box on, and from its last one too if [both]. */
+    fun open(points: IntArray, n: Int, both: Boolean) {
+        System.arraycopy(points, 0, run, 0, n)
+        prepare(n)
+        openStay = if (both) closed(0, n) else behind[0]
+        openPass = if (both) closedPass(n) else passBehind[0]
     }
 
     private fun keep(at: Int, stays: Int, passes: Int) {
@@ -168,44 +187,53 @@ internal class ValuedEndgame {
         ways = n + 1
     }
 
-    /** Most points from taking boxes [from] until [to] of [run] in order and stopping anywhere. */
-    private fun openGain(from: Int, to: Int): Int {
-        var sum = 0
-        var best = 0
-        for (i in from until to) {
-            sum += run[i]
-            if (sum > best) best = sum
-        }
-        return best
-    }
-
-    /** The same if boxes can be taken from both ends: either all, or two or more in a row are left. */
-    private fun closedGain(from: Int, to: Int): Int {
-        if (from == to) return 0
-        sums[from] = 0
-        for (i in from until to) sums[i + 1] = sums[i] + run[i]
-        var least = 0
-        for (i in from until to) for (j in i + 2..to) least = minOf(least, sums[j] - sums[i])
-        // Leaving everything is one of the choices above unless there is a single box, which is then taken last.
-        val total = sums[to]
-        return if (to - from == 1) maxOf(0, total) else maxOf(total, total - least, 0)
-    }
-
     /**
-     * Net points when some of the boxes [from] until [to] are taken in order and the turn is then passed by drawing a
-     * line between or behind the others. Those before that line can then be taken from both ends.
+     * Fills the tables for the first [n] boxes of [run], for every place k between two boxes: the most points from taking
+     * boxes in order from there and stopping anywhere ([behind], and [before] in the other direction); and the net points
+     * when some are taken and the turn is then passed by drawing a line between or behind the others ([passBehind],
+     * [passBefore]). The boxes before that line can then be taken from both ends.
      */
-    private fun openPass(from: Int, to: Int): Int {
-        var best = IMPOSSIBLE
-        var taken = 0
-        for (first in from..to - 2) {
-            for (line in first + 2..to) best = maxOf(best, taken - closedGain(first, line) - openGain(line, to))
-            taken += run[first]
+    private fun prepare(n: Int) {
+        width = n + 1
+        sums[0] = 0
+        for (i in 0 until n) sums[i + 1] = sums[i] + run[i]
+        for (i in 0..n) {
+            both[i * width + i] = 0
+            var highest = IMPOSSIBLE
+            var least = 0
+            for (j in i + 1..n) {
+                val total = sums[j] - sums[i]
+                if (j == i + 1) {
+                    // A single box left is taken last.
+                    both[i * width + j] = maxOf(0, total)
+                } else {
+                    // Either all are taken, or two or more in a row are left.
+                    highest = maxOf(highest, sums[j - 2])
+                    least = minOf(least, sums[j] - highest)
+                    both[i * width + j] = maxOf(total - least, 0)
+                }
+            }
         }
-        return best
+        before[0] = 0
+        for (k in 1..n) before[k] = maxOf(0, run[k - 1] + before[k - 1])
+        behind[n] = 0
+        for (k in n - 1 downTo 0) behind[k] = maxOf(0, run[k] + behind[k + 1])
+        for (k in 0..n) {
+            var best = if (k == 0 || passBefore[k - 1] == IMPOSSIBLE) IMPOSSIBLE else run[k - 1] + passBefore[k - 1]
+            for (line in 0..k - 2) best = maxOf(best, -closed(line, k) - before[line])
+            passBefore[k] = best
+        }
+        for (k in n downTo 0) {
+            var best = if (k == n || passBehind[k + 1] == IMPOSSIBLE) IMPOSSIBLE else run[k] + passBehind[k + 1]
+            for (line in k + 2..n) best = maxOf(best, -closed(k, line) - behind[line])
+            passBehind[k] = best
+        }
     }
 
-    /** [openPass] for a loop, where both ends are open: two or more boxes stay on each side of the line. */
+    /** Most points from boxes [from] until [to] when they can be taken from both ends. */
+    private fun closed(from: Int, to: Int) = both[from * width + to]
+
+    /** Passing the turn on when both ends are open: two or more boxes stay on each side of the line. */
     private fun closedPass(n: Int): Int {
         var best = IMPOSSIBLE
         var before = 0
@@ -213,7 +241,7 @@ internal class ValuedEndgame {
             var behind = 0
             for (last in n downTo first + 4) {
                 for (line in first + 2..last - 2) {
-                    best = maxOf(best, before + behind - closedGain(first, line) - closedGain(line, last))
+                    best = maxOf(best, before + behind - closed(first, line) - closed(line, last))
                 }
                 behind += run[last - 1]
             }

@@ -172,19 +172,19 @@ ul.plain{margin:0;padding-left:20px}ul.plain li{margin-bottom:9px}
 <li><h3>Eyes</h3><p>Teach the app to read real screenshots. Each hard screenshot becomes a test, so an old mistake cannot come back unseen.</p></li>
 <li><h3>Boss</h3><p>Practice whole matches against a pretend game: slow screens, lost taps, a pause in the middle.</p></li>
 <li><h3>Android app</h3><p>Connect screen capture, tapping, the START button and the stop button.</p></li>
-<li><h3>Real matches</h3><p>Play, read the diary, find the mistake, fix it, run all tests, play again. Version 0.5.4 passed all 208 tests.</p></li>
+<li><h3>Real matches</h3><p>Play, read the diary, find the mistake, fix it, run all tests, play again. Version 0.5.9 passed all 244 tests that ran (one is skipped).</p></li>
 </ol>
 </div></section>
 
 <section class="band field"><div class="in two" style="align-items:start">
 <div><h2>13 of 16 recorded matches won</h2>
-<p>All recorded matches from version 0.4.0 to 0.5.4, played on one phone on 25 December 2026. The numbers are the final scores, the bot first. This is too few to promise a win rate.</p>
+<p>All recorded matches from version 0.4.0 to 0.5.4, played on one phone on 25 December 2026. The numbers are the final scores, the bot first. Version 0.5.4 also played on 27 and 28 December, with wins and losses that are not shown here. Version 0.5.6 won all 8 of its matches on 28 December (18–17 in boxes, then 64–62, 94–32, 78–48, 82–44, 86–50, 61–60 and 84–47 in points). Version 0.5.7 lost both of its matches that evening (28–99 and 52–76), and versions 0.5.8 and 0.5.9 won one each (89–47 and 87–53). This is too few to promise a win rate.</p>
 <div class="res" id="res"></div></div>
 <div><h2>What it cannot do yet</h2>
 <ul class="plain">
 <li>It cannot promise a win. A strong player with good power cards can beat it.</li>
-<li>It uses two power cards, the soldier and the masked man. Other cards are left alone until we know exactly what they do.</li>
-<li>In the new disco arena, boxes are worth +4, +3, +2 or −1 points. The bot won there 41–16 without knowing that. Reading the points works in tests; using them to think is still being built and is not on the phone.</li>
+<li>It has used five power cards in real matches: the soldier, the masked man, the archer, the penguin and the orange bull. It can also use the blue bull, but this is not yet tried in a real match. Other cards are left alone until we know exactly what they do.</li>
+<li>In the new disco arena, boxes are worth +4, +3, +2 or −1 points. In the next arena a box is worth row number × column number (x1 to x3). The bot reads these points and plays for them. In the x1 to x3 arena it won its first five real matches. In the Mexico arena a box is worth row number + column number, and closing a box with a skull opens other boxes again. Version 0.5.6 won three matches there without knowing these rules. Version 0.5.7 knew them but lost two, against opponents with strong cards, and it did not recognize one of its own cards. Version 0.5.8 fixed that and won its only match there. Version 0.5.9 counts lost points like the game does and won its only match so far. The disco points are not yet proven in a real match.</li>
 <li>It does not start matches. A person opens each one.</li>
 <li>It was only tested on one phone in real matches. Other screen shapes may not work.</li>
 </ul></div>

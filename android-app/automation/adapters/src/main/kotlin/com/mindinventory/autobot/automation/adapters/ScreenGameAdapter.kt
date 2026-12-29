@@ -5,6 +5,7 @@ import com.mindinventory.autobot.automation.session.GameAdapter
 import com.mindinventory.autobot.automation.session.Observation
 import com.mindinventory.autobot.core.models.ArgbImage
 import com.mindinventory.autobot.core.models.BoardDetector
+import com.mindinventory.autobot.core.models.BoardObservation
 import com.mindinventory.autobot.core.models.BoxId
 import com.mindinventory.autobot.core.models.CardReader
 import com.mindinventory.autobot.core.models.CardTable
@@ -69,27 +70,34 @@ class ScreenGameAdapter(
     }
 
     /**
-     * Taps the card and then the middle of the box. While a card is selected the game shows its own view, which is
+     * Taps the card and then the middle of the box or line. While a card is selected the game shows its own view, which is
      * not recognized as a turn; the board is still in its place, and only then is the box tapped. The card itself is
      * tapped only once, because a second tap selects nothing any more.
+     *
+     * A bull chooses its row or column itself about two seconds after the card is tapped, so nothing else is tapped.
      */
-    override suspend fun playCard(card: PowerCard, box: BoxId, stillAllowed: () -> Boolean): ExecuteResult {
+    override suspend fun playCard(card: PowerCard, box: BoxId, line: Edge?, stillAllowed: () -> Boolean): ExecuteResult {
         var analyzed: ArgbImage? = null
         val seen = observe { analyzed = it }
         if (!isMyTurn(seen)) return ExecuteResult.Rejected("Not confidently the player's turn")
         val board = seen.board?.takeIf { it.confidence >= minConfidence }
             ?: return ExecuteResult.Rejected("Board not read confidently")
-        // Around a complete box every line is drawn, so a tap on it can never draw a line by mistake.
-        if (box !in board.owners) return ExecuteResult.Rejected("The box is not complete")
+        // Around a complete box every line is drawn, so a tap on it can never draw a line by mistake. The penguin needs an
+        // open box; there the tap is sent only while the game shows the view of the card.
+        val complete = box in board.owners
+        if (complete == (card == PowerCard.PENGUIN)) return ExecuteResult.Rejected("The card does not fit the box")
+        if (line != null && line !in board.occupied) return ExecuteResult.Rejected("The line is not drawn")
         val slot = seen.cards.own.firstOrNull { it.card == card } ?: return ExecuteResult.Rejected("The card is not ready")
         blocked(stillAllowed)?.let { return it }
         if (!gestures.tap(slot.center)) return ExecuteResult.Rejected("The system did not accept the gesture")
+        if (card == PowerCard.ORANGE_BULL || card == PowerCard.BLUE_BULL) return ExecuteResult.Sent
 
         val before = analyzed!!
         val first = board.dots.first().first()
         val last = board.dots.last().last()
         val a = board.dots[box.row][box.col]
         val b = board.dots[box.row + 1][box.col + 1]
+        val target = if (line == null) PixelPoint((a.x + b.x) / 2, (a.y + b.y) / 2) else middleOf(board, line)
         var steady = 0
         var boxTaps = 0
         var wait = 0
@@ -107,8 +115,8 @@ class ScreenGameAdapter(
             // Dimmed or tinted is fine, something else in its place is not.
             val there = similarity(before, frame, first, last) >= SAME_PLACE && similarity(before, frame, a, b) >= SAME_PLACE
             steady = if (there) steady + 1 else 0
-            if (--wait > 0 || steady < 2 || (plain && look < PLAIN_LOOKS)) continue
-            if (!gestures.tap(PixelPoint((a.x + b.x) / 2, (a.y + b.y) / 2))) {
+            if (--wait > 0 || steady < 2 || (plain && (look < PLAIN_LOOKS || !complete))) continue
+            if (!gestures.tap(target)) {
                 return ExecuteResult.Rejected("The system did not accept the gesture")
             }
             if (++boxTaps == MAX_BOX_TAPS) return ExecuteResult.Sent
@@ -116,6 +124,12 @@ class ScreenGameAdapter(
         }
         return if (boxTaps > 0) ExecuteResult.Sent
         else ExecuteResult.Rejected("The board was not visible after the card was tapped")
+    }
+
+    private fun middleOf(board: BoardObservation, line: Edge): PixelPoint {
+        val a = board.dots[line.row][line.col]
+        val b = if (line.orientation == Orientation.HORIZONTAL) board.dots[line.row][line.col + 1] else board.dots[line.row + 1][line.col]
+        return PixelPoint((a.x + b.x) / 2, (a.y + b.y) / 2)
     }
 
     /** How alike the two pictures are between the corners, whatever their brightness: 1 the same, about 0 unrelated. */
@@ -208,6 +222,7 @@ class ScreenGameAdapter(
         /** If the screen looks like a normal turn for this many looks, the card may have been selected without a view. */
         const val PLAIN_LOOKS = 5
         const val MAX_BOX_TAPS = 3
+
         const val LOOKS_BETWEEN_BOX_TAPS = 4
         const val SAMPLES = 48
         const val SAME_PLACE = 0.7

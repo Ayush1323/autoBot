@@ -8,22 +8,23 @@ import com.mindinventory.autobot.core.models.CardTable
 import com.mindinventory.autobot.core.models.PixelPoint
 import com.mindinventory.autobot.core.models.PowerCard
 import kotlin.math.abs
+import kotlin.math.sqrt
 
 /**
  * Reads the row of power cards of a 300 Mind match. How colorful a card is tells its state: lit, dimmed
  * during the other player's turn, or grey once used. A lit card is recognized by the average colors of a
  * coarse grid. It rises when it becomes ready, so a few heights are compared. Positions were measured on
- * 1080 x 2400 captures.
+ * 1080 x 2400 captures; where three cards per player are allowed they stand a little further apart.
  */
 class ColorCardReader : CardReader {
 
     override fun read(image: ArgbImage) = CardTable(OWN.map { slot(image, it) }, OPPONENT.map { slot(image, it) })
 
-    private fun slot(image: ArgbImage, x: Int): CardSlot {
-        val grid = signature(image, x)
-        val center = PixelPoint(x * image.width / WIDTH, CENTER_Y * image.height / HEIGHT)
-        val color = grid.map { max3(it) - min3(it) }.average() / 2.55
-        val card = if (color <= USED_COLOR) null else recognize(image, x)
+    private fun slot(image: ArgbImage, places: List<Int>): CardSlot {
+        val color = signature(image, places[0]).map { max3(it) - min3(it) }.average() / 2.55
+        val found = if (color <= USED_COLOR) null else recognize(image, places)
+        val card = found?.first
+        val center = PixelPoint((found?.second ?: places[0]) * image.width / WIDTH, CENTER_Y * image.height / HEIGHT)
         val state = when {
             card != null -> CardState.READY
             color <= USED_COLOR -> CardState.USED
@@ -33,11 +34,29 @@ class ColorCardReader : CardReader {
         return CardSlot(state, card, center)
     }
 
-    private fun recognize(image: ArgbImage, x: Int): PowerCard? =
-        RAISED.flatMap { raised ->
-            val grid = signature(image, x, raised)
-            SIGNATURES.map { (card, expected) -> card to difference(grid, expected) }
-        }.minBy { it.second }.takeIf { it.second <= MAX_DIFFERENCE }?.first
+    /** The card that fits best anywhere around its place, and where. */
+    private fun recognize(image: ArgbImage, places: List<Int>): Pair<PowerCard, Int>? {
+        val grids = places.flatMap { x -> RAISED.map { x to signature(image, x, it) } }
+        val (best, difference) = grids.flatMap { (x, grid) ->
+            SIGNATURES.map { (card, expected) -> (card to x) to difference(grid, expected) }
+        }.minBy { it.second }
+        if (difference <= MAX_DIFFERENCE) return best
+        // Cards known only from their grey picture, by how light and dark are divided.
+        return grids.firstNotNullOfOrNull { (x, grid) ->
+            val light = grid.map(::light)
+            SHAPES.firstOrNull { (_, shape) -> likeness(light, shape) >= MIN_LIKENESS }?.let { it.first to x }
+        }
+    }
+
+    private fun light(c: Int) = 0.3 * (c shr 16) + 0.59 * (c shr 8 and 255) + 0.11 * (c and 255)
+
+    /** 1 if both are the same apart from brightness and contrast, about 0 if unrelated. */
+    private fun likeness(a: List<Double>, b: List<Double>): Double {
+        val ma = a.average()
+        val mb = b.average()
+        val spread = sqrt(a.sumOf { (it - ma) * (it - ma) } * b.sumOf { (it - mb) * (it - mb) })
+        return if (spread < 1.0) 0.0 else a.indices.sumOf { (a[it] - ma) * (b[it] - mb) } / spread
+    }
 
     /** Average color of each cell of a [ROWS] x [COLS] grid inside the card, row by row. */
     private fun signature(image: ArgbImage, x: Int, raised: Int = 0): List<Int> = List(ROWS * COLS) { i ->
@@ -71,16 +90,21 @@ class ColorCardReader : CardReader {
     private companion object {
         const val WIDTH = 1080f
         const val HEIGHT = 2400f
-        val OWN = listOf(113, 273, 433)
-        val OPPONENT = listOf(647, 806, 966)
+
+        /**
+         * Each place in the arenas with two cards per player, then those up to the arenas with three. There the first card
+         * was measured at 103 to 105: with only 113 and 97, a soldier and a blue bull stayed unknown for two whole matches.
+         */
+        val OWN = listOf(listOf(113, 109, 105, 101, 97), listOf(273, 269, 265), listOf(433, 429, 425))
+        val OPPONENT = listOf(listOf(647, 651), listOf(806, 810, 814), listOf(966, 970, 974, 978))
         const val CENTER_Y = 785
         const val ROWS = 5
         const val COLS = 4
         const val CELL_WIDTH = 16
         const val CELL_HEIGHT = 20
 
-        /** Pixels a card may be higher than in [SIGNATURES]; 14 was measured in the jungle theme. */
-        val RAISED = -4..20 step 2
+        /** Pixels a card may be higher than in [SIGNATURES]; 14 was measured in the jungle theme, 32 in Mexico. */
+        val RAISED = -4..36 step 4
 
         /** At its best height the same card differs by up to 10 between captures, other pictures by at least 26. */
         const val MAX_DIFFERENCE = 16.0
@@ -88,6 +112,14 @@ class ColorCardReader : CardReader {
         /** Used cards measured up to 3.2; the penguin, dimmed but not used, 8.3. */
         const val USED_COLOR = 4.5
         const val WAITING_COLOR = 26.0
+
+        /** The same card, grey and lit, measured 0.99; different ones up to 0.76, apart from the two bulls (0.94), which differ in color. */
+        const val MIN_LIKENESS = 0.96
+
+        /** Measured on used cards, which are a little smaller than lit ones. No picture of the archer in color was taken so far. */
+        val SHAPES = listOf(
+            PowerCard.ARCHER to listOf(65, 75, 65, 38, 66, 67, 78, 39, 42, 51, 64, 26, 45, 62, 36, 17, 62, 49, 17, 15).map { it.toDouble() },
+        )
 
         private fun grid(text: String) = text.split(" ").map { it.toInt(16) }
 
@@ -116,6 +148,14 @@ class ColorCardReader : CardReader {
             PowerCard.MASKED_MAN to grid(
                 "5D1C35 9B614A 935840 5E2915 621674 8C685A 906B5C 844A37 59007C A15C79 " +
                     "D08065 792561 704242 515C4D A96744 815745 354C3D 12655F 743422 450D5C",
+            ),
+            PowerCard.ORANGE_BULL to grid(
+                "8A4420 9D6C45 BC7F45 904820 A67856 834427 894629 A27757 C17F5A 604D49 " +
+                    "5D4A46 BA7C5A B4663E C2865C C0835A B46C42 C87342 D8AF68 D8AE5F CB7B46",
+            ),
+            PowerCard.BLUE_BULL to grid(
+                "778FA4 9C9BA0 9EBDC9 7F95AA 6C96A4 72879E 71879D 719CAA 9BB1C2 94565E " +
+                    "955860 9DB3C1 89A1AB B3C1C2 B1BFC0 7E99A8 A0B5C3 E0D4B4 E0D4B4 9BB0C0",
             ),
         )
     }

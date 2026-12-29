@@ -2,6 +2,7 @@ package com.mindinventory.autobot.core.engine
 
 import com.mindinventory.autobot.core.models.BoardState
 import com.mindinventory.autobot.core.models.Player
+import com.mindinventory.autobot.core.rules.SkullRules
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import kotlin.math.ln
@@ -16,7 +17,8 @@ import kotlin.random.Random
  * playing the safe moves out many times estimates it much better than a static rule.
  *
  * With several [threads], one tries to solve the position while the others grow the same tree. Known are
- * lines, boxes, gift points and the opponent's phoenix and penguin cards: other elements are not modelled.
+ * lines, boxes and their points, skulls by what they are worth on average, and the opponent's phoenix and penguin cards:
+ * other elements are not modelled.
  */
 class HybridEngine @JvmOverloads constructor(
     private val random: Random = Random.Default,
@@ -27,7 +29,10 @@ class HybridEngine @JvmOverloads constructor(
         Executors.newCachedThreadPool { work -> Thread(work, "autobot-search").apply { isDaemon = true } }
     }
 
-    override fun chooseMove(state: BoardState, budget: SearchBudget): MoveDecision {
+    override fun chooseMove(state: BoardState, budget: SearchBudget): MoveDecision =
+        choose(SkullRules.priced(state), budget)
+
+    private fun choose(state: BoardState, budget: SearchBudget): MoveDecision {
         val start = System.nanoTime()
         val end = start + budget.maxMillis * 1_000_000
         if (state.opponentOpens > 0) againstCards(state, budget, start, end)?.let { return it }
@@ -37,7 +42,8 @@ class HybridEngine @JvmOverloads constructor(
         if (solved.exact || p.captureMoves()?.size == 1 || (!p.mixed && !hasSafeMove(p))) return solved.since(start)
 
         val tree = SearchTree(state.lead(state.toMove), state.lastBoard, threads > 1)
-        fun grow() = TreeSearch(Position(state), tree, Random(random.nextLong()))
+        val simple = playsSimply(p)
+        fun grow() = TreeSearch(Position(state, simple), tree, Random(random.nextLong()))
         if (threads <= 1) {
             grow().run(end)
             return best(state, solved, tree).since(start)
@@ -57,7 +63,8 @@ class HybridEngine @JvmOverloads constructor(
         val solved = MinimaxEngine().chooseMove(state, budget.copy(maxMillis = budget.maxMillis / 20))
         val opens = if (state.toMove == Player.ME) -state.opponentOpens else state.opponentOpens
         val tree = SearchTree(state.lead(state.toMove), state.lastBoard, threads > 1, opens)
-        fun grow() = TreeSearch(Position(state), tree, Random(random.nextLong()))
+        val simple = playsSimply(p)
+        fun grow() = TreeSearch(Position(state, simple), tree, Random(random.nextLong()))
         val growing = List(threads - 1) { grow() }.map { pool.submit { it.run(end) } }
         grow().run(end)
         growing.forEach { it.get() }
@@ -81,6 +88,12 @@ class HybridEngine @JvmOverloads constructor(
 }
 
 private const val EXPLORATION = 0.4
+
+/**
+ * While safe moves are left, boxes that cost points are played like all others and only counted right. Refusing them
+ * matters near the end, which the solver plays. Searching for it from the start was weaker (74-120 in duels).
+ */
+private fun playsSimply(p: Position) = p.mixed && hasSafeMove(p)
 
 /** How many lines can be drawn without completing a box or giving one away. */
 fun safeMoves(state: BoardState): Int = Position(state).let { p -> (0 until p.edgeCount).count { !p.isDrawn(it) && p.isSafe(it) } }
@@ -136,6 +149,9 @@ private class TreeSearch(private val p: Position, private val tree: SearchTree, 
     private val playout = Playout(p)
     private val endgame = ValuedEndgame()
 
+    /** A lead that is worth a lot: eight boxes of average points. With a fixed number, dear boxes were played worse (77-99 in duels). */
+    private val clearLead = 8 * maxOf(1.0, p.points.average())
+
     fun run(end: Long) {
         while (System.nanoTime() < end && !tree.stop) repeat(8) { iterate() }
     }
@@ -174,9 +190,9 @@ private class TreeSearch(private val p: Position, private val tree: SearchTree, 
         }
         net += if (rootToMove) playout.run(random, tree.opens) else -playout.run(random, -tree.opens)
         val reward = if (tree.lastBoard) {
-            0.75 * (if (net > 0) 1.0 else if (net < 0) 0.0 else 0.5) + 0.25 * (0.5 + 0.5 * tanh(net / 8.0))
+            0.75 * (if (net > 0) 1.0 else if (net < 0) 0.0 else 0.5) + 0.25 * (0.5 + 0.5 * tanh(net / clearLead))
         } else {
-            0.5 + 0.5 * tanh((net - tree.lead) / 8.0)
+            0.5 + 0.5 * tanh((net - tree.lead) / clearLead)
         }
         for (d in 0..depth) {
             val n = visited[d]!!

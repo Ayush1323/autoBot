@@ -22,16 +22,14 @@ internal class Playout(private val p: Position) {
     private val loony = LoonyEndgame()
     private var seed = 0L
 
+    private val worths = IntArray(p.boxCount)
+
     // Only for boards on which some boxes cost points.
     private val valued = if (p.mixed) ValuedEndgame() else null
     private val refused = IntArray(p.edgeCount)
-    private val worths = IntArray(p.boxCount)
 
     /** What open boxes that nobody wants cost the player who has to take them in the end. */
     private var pot = 0
-
-    /** What it would cost to leave the last two boxes taken, or -1 if that is not possible. */
-    private var declineCost = -1
 
     private fun isDrawn(e: Int) = drawn[e shr 6] and (1L shl e) != 0L
 
@@ -55,6 +53,7 @@ internal class Playout(private val p: Position) {
         System.arraycopy(p.sides, 0, sides, 0, sides.size)
         System.arraycopy(p.bits, 0, drawn, 0, drawn.size)
         if (valued != null) return runMixed(opens)
+        val pass = if (p.sideCounts[3] > 0) passCost() else -1
         val captured = if (p.sideCounts[3] > 0) capture() else 0
 
         var free = 0
@@ -73,9 +72,46 @@ internal class Playout(private val p: Position) {
         }
         val n = chains()
         if (played > 0) return captured + if (played % 2 == 0) open(n, opens) else -open(n, -opens)
-        // Without safe moves the last two captures may be declined to keep control.
+        // Without safe moves the last boxes of an open chain may be left to the other player to keep control.
         val rest = open(n, opens)
-        return if (captured >= 2) maxOf(captured + rest, captured - 4 - open(n, -opens)) else captured + rest
+        return if (pass >= 0) maxOf(captured + rest, captured - 2 * pass - open(n, -opens)) else captured + rest
+    }
+
+    /**
+     * Points of the boxes that stay behind when the turn is passed on: the last two of an open chain, or four if it is open at
+     * both ends. The least of all open chains counts, because the others can be taken first. -1 if no chain is long enough.
+     */
+    private fun passCost(): Int {
+        var least = -1
+        round++
+        for (start in sides.indices) {
+            if (sides[start] != 3 || seen[start] == round) continue
+            var n = 0
+            var b = start
+            var from = -1
+            var both = false
+            while (true) {
+                seen[b] = round
+                worths[n++] = p.points[b]
+                if (from >= 0 && sides[b] == 3) {
+                    both = true
+                    break
+                }
+                val e = nextEdge(b, from)
+                val next = p.across(e, b)
+                if (next < 0 || sides[next] < 2) break
+                from = e
+                b = next
+            }
+            val left = if (both) 4 else 2
+            if (n < left) continue
+            for (first in (if (both) 0 else n - left)..n - left) {
+                var sum = 0
+                for (i in first until first + left) sum += worths[i]
+                if (least < 0 || sum < least) least = sum
+            }
+        }
+        return least
     }
 
     /**
@@ -83,8 +119,8 @@ internal class Playout(private val p: Position) {
      * boxes not worth taking is as good as a safe one.
      */
     private fun runMixed(opens: Int): Int {
+        val pass = passGain()
         val captured = takeWorthwhile()
-        val cost = declineCost
         var free = 0
         for (e in 0 until p.edgeCount) if (!isDrawn(e)) open[free++] = e
         var played = 0
@@ -111,15 +147,47 @@ internal class Playout(private val p: Position) {
         val more = takeWorthwhile()
         clearPot()
         val n = chains()
-        if (played > 0) return captured + if (played % 2 == 0) more + open(n, opens) else -more - open(n, -opens)
-        val rest = open(n, opens)
-        return if (cost >= 0) maxOf(captured + rest, captured - 2 * cost - open(n, -opens)) else captured + rest
+        val even = played % 2 == 0
+        val stay = captured + if (even) more + open(n, opens) else -more - open(n, -opens)
+        if (pass == ValuedEndgame.IMPOSSIBLE) return stay
+        return maxOf(stay, captured + pass + if (even) -more - open(n, -opens) else more + open(n, opens))
+    }
+
+    /**
+     * What passing the turn on, by leaving the last boxes of an open chain, brings compared to staying on the move, or
+     * [ValuedEndgame.IMPOSSIBLE].
+     */
+    private fun passGain(): Int {
+        var best = ValuedEndgame.IMPOSSIBLE
+        round++
+        for (start in sides.indices) {
+            if (sides[start] != 3 || seen[start] == round) continue
+            var n = 0
+            var b = start
+            var from = -1
+            var both = false
+            while (true) {
+                seen[b] = round
+                worths[n++] = p.points[b]
+                if (from >= 0 && sides[b] == 3) {
+                    both = true
+                    break
+                }
+                val e = nextEdge(b, from)
+                val next = p.across(e, b)
+                if (next < 0 || sides[next] < 2) break
+                from = e
+                b = next
+            }
+            valued!!.open(worths, n, both)
+            if (valued.openPass != ValuedEndgame.IMPOSSIBLE) best = maxOf(best, valued.openPass - valued.openStay)
+        }
+        return best
     }
 
     /** Takes open boxes, and those behind them, as long as that wins points. */
     private fun takeWorthwhile(): Int {
         var points = 0
-        declineCost = -1
         var b = 0
         while (b < sides.size) {
             if (sides[b] != 3 || p.worth(b, -1, sides, drawn) <= 0) {
@@ -127,33 +195,18 @@ internal class Playout(private val p: Position) {
                 continue
             }
             var box = b
-            var last = 0
-            var length = 0
             while (true) {
                 val e = openEdge(box)
                 mark(e)
                 sides[box] = 4
                 points += p.points[box]
-                length++
                 val next = p.across(e, box)
-                if (next < 0) {
-                    declineCost = if (length >= 2) maxOf(0, last + p.points[box]) else -1
-                    break
-                }
-                last = p.points[box]
+                if (next < 0) break
                 sides[next]++
-                if (sides[next] == 4) {
-                    points += p.points[next]
-                    declineCost = -1
-                }
+                if (sides[next] == 4) points += p.points[next]
                 if (sides[next] != 3) break
                 box = next
-                if (p.worth(box, -1, sides, drawn) <= 0) {
-                    // Behind this lies nothing worth taking, so the turn may be passed there.
-                    val behind = p.across(openEdge(box), box)
-                    declineCost = if (behind >= 0 && sides[behind] == 2) 0 else -1
-                    break
-                }
+                if (p.worth(box, -1, sides, drawn) <= 0) break
             }
             b = 0
         }
@@ -196,7 +249,7 @@ internal class Playout(private val p: Position) {
     private fun cost(part: Int): Int {
         if (valued != null) return valued.cost(part)
         val cost = LoonyEndgame.cost(part)
-        return if (cost == 0) -1 else cost
+        return if (cost == LoonyEndgame.NONE) -1 else maxOf(0, cost)
     }
 
     /** Value of the first [n] parts for the player who has to open one; [opens] as in [run], for that player. */
@@ -430,7 +483,7 @@ internal class Playout(private val p: Position) {
                 }
                 least
             }
-            length < 3 -> 0
+            length < 3 -> LoonyEndgame.NONE
             else -> maxOf(
                 p.points[chain[0]] + p.points[chain[1]], p.points[chain[length - 1]] + p.points[chain[length - 2]],
             )

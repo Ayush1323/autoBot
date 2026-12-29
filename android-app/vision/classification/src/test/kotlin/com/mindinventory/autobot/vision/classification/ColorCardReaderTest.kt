@@ -64,9 +64,42 @@ class ColorCardReaderTest {
         assertEquals(PowerCard.SOLDIER, read(picture("penguin-dimmed")).own[0].card)
     }
 
-    /** Cards with an unknown effect must never be offered for use. */
+    /** Cards with an unknown effect must never be offered for use, such as the turtle at the opponent's first place. */
     @Test fun otherCardsAreNotRecognized() {
-        assertTrue(read(picture("bull-ready")).opponent.all { it.card == null })
+        assertEquals(listOf(null, null, PowerCard.BLUE_BULL), read(picture("multipliers-opponents-cards")).opponent.map { it.card })
+    }
+
+    @Test fun bullsAreToldApartByTheirColor() {
+        assertEquals(listOf(PowerCard.ORANGE_BULL, null, null), read(picture("bull-ready")).opponent.map { it.card })
+        assertEquals(listOf(PowerCard.PENGUIN, PowerCard.BLUE_BULL, null), read(picture("jungle-2x2-blink", "png")).opponent.map { it.card })
+    }
+
+    /** Three cards per player stand a little further apart. The masked man was not found there before. */
+    @Test fun threeCardsAreFoundAtTheirPlaces() {
+        val mine = read(picture("multipliers-my-turn")).own
+        assertEquals(listOf(PowerCard.MASKED_MAN, PowerCard.ORANGE_BULL, PowerCard.PENGUIN), mine.map { it.card })
+        assertEquals(103f, mine[0].center.x, 7f)
+        val late = read(picture("multipliers-shields"))
+        assertEquals(PowerCard.MASKED_MAN, late.own[0].card)
+        assertEquals(List(5) { CardState.USED }, (late.own.drop(1) + late.opponent).map { it.state })
+    }
+
+    /**
+     * In Mexico the first card stands at 103 to 105 and the soldier 32 pixels higher. Two matches were lost on 2026-12-28 with a
+     * blue bull and a soldier that were ready but not recognized.
+     */
+    @Test fun theFirstOfThreeCardsIsFoundInMexico() {
+        val soldier = read(picture("sums-soldier")).own
+        assertEquals(listOf(PowerCard.SOLDIER, null, null), soldier.map { it.card })
+        assertEquals(listOf(CardState.READY, CardState.USED, CardState.USED), soldier.map { it.state })
+        assertEquals(103f, soldier[0].center.x, 7f)
+        assertEquals(PowerCard.BLUE_BULL, read(picture("sums-blue-bull")).own[0].card)
+    }
+
+    /** Known only from its grey picture until then. */
+    @Test fun archerIsRecognized() {
+        assertEquals(listOf(PowerCard.MASKED_MAN, PowerCard.ARCHER, null), read(picture("your-turn-black", "png")).own.map { it.card })
+        assertEquals(PowerCard.ARCHER, read(picture("purple-your-turn", "png")).own[0].card)
     }
 
     /** A card rises when it becomes ready, and can be captured on its way up. */

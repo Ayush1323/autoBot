@@ -4,6 +4,7 @@ import com.mindinventory.autobot.core.engine.CardAdvisor
 import com.mindinventory.autobot.core.engine.CardPlay
 import com.mindinventory.autobot.core.engine.SearchBudget
 import com.mindinventory.autobot.core.engine.StrategyEngine
+import com.mindinventory.autobot.core.engine.pointScale
 import com.mindinventory.autobot.core.engine.safeMoves
 import com.mindinventory.autobot.core.models.BoardObservation
 import com.mindinventory.autobot.core.models.BoardState
@@ -17,8 +18,10 @@ import com.mindinventory.autobot.core.models.PowerCard
 import com.mindinventory.autobot.core.models.ScreenState
 import com.mindinventory.autobot.core.models.SpecialElement
 import com.mindinventory.autobot.core.models.SpecialType
+import com.mindinventory.autobot.core.rules.CardRules
 import java.util.UUID
 import kotlin.coroutines.CoroutineContext
+import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
@@ -84,6 +87,19 @@ class SessionController(
 
         /** Boxes with a gift, including those already won: they no longer show it but still count more. */
         var gifts: Set<BoxId> = emptySet()
+
+        /** How often each box was read as worth how many points. An effect can hide or tint a picture for a moment. */
+        val valuesSeen = HashMap<BoxId, HashMap<Int, Int>>()
+        var valuesNoted = false
+
+        /** Whether this board had skulls: closing one gives all boxes new points. */
+        var skulls = false
+
+        /** My lead beyond what the closed boxes are worth now: the score of the game stays when their points change. */
+        var leadKept = 0
+
+        /** Boxes that the last confirmed move of the player closed. */
+        var closedLast: Set<BoxId> = emptySet()
         val cardTries = HashMap<PowerCard, Int>()
 
         /** Recognized cards of the opponent that are not used yet, by place. */
@@ -91,6 +107,12 @@ class SessionController(
 
         /** My lead from the boards of this match that are finished. */
         var headStart = 0
+
+        fun forgetValues() {
+            valuesSeen.clear()
+            skulls = false
+            leadKept = 0
+        }
     }
 
     private class Stop(val reason: String, val isError: Boolean) : Exception(reason)
@@ -262,6 +284,7 @@ class SessionController(
                     // The next board of the same match; the points go on.
                     match.headStart = stateOf(previous).lead(Player.ME)
                     match.gifts = emptySet()
+                    match.forgetValues()
                     log.event(sessionId, LogLevel.INFO, "Next board ${board.geometry}, lead ${match.headStart}")
                 }
             }
@@ -279,11 +302,31 @@ class SessionController(
         match.changedSeen = 0
         if (previous?.occupied != board.occupied) progressAt = activeMillis
         match.last = board
+        noteValues(board, previous)
         val shown = board.specials.filter { it.type == SpecialType.GIFT }.mapNotNull { it.box }
         // A gift disappears when its box is closed. One in an open box that is no longer shown was a misreading.
         match.gifts = match.gifts.filter { g -> board.geometry.edgesOf(g).all { it in board.occupied } }.toSet() + shown
         return true
     }
+
+    private fun noteValues(board: BoardObservation, previous: BoardObservation?) {
+        match.skulls = match.skulls || skullsOf(board).isNotEmpty()
+        board.values.forEach { (box, points) ->
+            val seen = match.valuesSeen.getOrPut(box) { HashMap() }
+            // New points after a skull: two equal readings in a row replace all earlier ones.
+            val before = mostSeen(seen)
+            if (match.skulls && previous?.values?.get(box) == points && before != null && before != points) {
+                board.owners[box]?.let { match.leadKept += if (it == Player.ME) before - points else points - before }
+                seen.clear()
+                seen[points] = 1
+            }
+            seen.merge(points, 1, Int::plus)
+        }
+    }
+
+    private fun mostSeen(readings: Map<Int, Int>): Int? = readings.maxByOrNull { it.value }?.key
+
+    private fun skullsOf(board: BoardObservation): List<SpecialElement> = board.specials.filter { it.type == SpecialType.SKULL }
 
     private suspend fun playTurn(first: Observation) {
         val board = confidentBoard(first)
@@ -292,6 +335,7 @@ class SessionController(
             return
         }
         if (board.occupied.size == board.geometry.edgeCount) {
+            track(board)
             waitFor("Board full; waiting for result", config.waitTimeoutMillis, SessionState.WAITING)
             return
         }
@@ -309,6 +353,13 @@ class SessionController(
         moveTo(SessionState.BOARD_DETECTED, "Board read")
         moveTo(SessionState.ANALYZING, "Choosing a move")
         val state = stateOf(board)
+        if (!match.valuesNoted && state.values.isNotEmpty()) {
+            match.valuesNoted = true
+            val points = board.geometry.allBoxes().chunked(board.geometry.boxCols).joinToString(" / ") { row ->
+                row.joinToString(" ") { state.values[it]?.toString() ?: "?" }
+            }
+            log.event(sessionId, LogLevel.INFO, "Points of the boxes: $points")
+        }
         val decision = withContext(engineContext) {
             val millis = if (safeMoves(state) <= DECISIVE_MOVES) config.decisiveSearchMillis else config.searchMillis
             engine.chooseMove(careful(state, first.cards.opponent), SearchBudget(maxMillis = millis))
@@ -329,10 +380,10 @@ class SessionController(
         makeMove(decision.move, board)
     }
 
-    private fun stateOf(board: BoardObservation) = BoardState(
+    private fun stateOf(board: BoardObservation): BoardState = BoardState(
         board.geometry, board.occupied, board.owners, Player.ME,
-        specials = match.gifts.map { SpecialElement(SpecialType.GIFT, it) },
-        headStart = match.headStart,
+        specials = match.gifts.map { SpecialElement(SpecialType.GIFT, it) } + skullsOf(board),
+        headStart = match.headStart + match.leadKept,
         lastBoard = board.geometry.boxRows != board.geometry.boxCols || board.geometry.boxRows !in config.boardsBeforeLast,
         opponentOpens = match.opponentCards.values.sumOf {
             when (it) {
@@ -341,6 +392,8 @@ class SessionController(
                 else -> 0
             }
         },
+        values = match.valuesSeen.mapValues { (_, seen) -> mostSeen(seen)!! },
+        shielded = board.shielded,
     )
 
     /** Cards are recognized while they are lit, in the opponent's turn, and remembered until they turn grey. */
@@ -355,7 +408,9 @@ class SessionController(
      */
     private fun careful(state: BoardState, cards: List<CardSlot>): BoardState {
         if (cards.isEmpty()) return state
-        val risk = CARD_RISK * (2 - cards.count { it.state == CardState.USED })
+        // A place without a card looks like neither; a card that is not recognized as unused still counts as one of the usual two.
+        val left = maxOf(2 - cards.count { it.state == CardState.USED }, minOf(3, match.opponentCards.size))
+        val risk = (CARD_RISK * pointScale(state) * left).roundToInt()
         val lead = state.lead(Player.ME)
         if (risk <= 0 || lead <= 0) return state
         return state.copy(headStart = state.headStart - minOf(lead, risk))
@@ -369,11 +424,11 @@ class SessionController(
 
     /** Uses a card and waits for its effect. The board is read again afterwards, whatever happened. */
     private suspend fun playCard(play: CardPlay, seen: Observation, before: BoardObservation) {
-        val name = "${play.card} on box ${play.box.row},${play.box.col}"
+        val name = "${play.card} on " + (play.line?.let { "line $it" } ?: "box ${play.box.row},${play.box.col}")
         moveTo(SessionState.MAKING_MOVE, "Using card $name")
         if (checkpoint()) return
         match.cardTries.merge(play.card, 1, Int::plus)
-        when (val result = adapter.playCard(play.card, play.box, ::inputAllowed)) {
+        when (val result = adapter.playCard(play.card, play.box, play.line, ::inputAllowed)) {
             ExecuteResult.Interrupted -> return
             is ExecuteResult.Rejected -> {
                 countError("Card not used: ${result.reason}")
@@ -412,6 +467,9 @@ class SessionController(
     private fun shows(play: CardPlay, now: BoardObservation, before: BoardObservation): Boolean =
         now.geometry == before.geometry && when (play.card) {
             PowerCard.SOLDIER -> now.geometry.edgesOf(play.box).none { it in now.occupied }
+            PowerCard.ORANGE_BULL, PowerCard.BLUE_BULL ->
+                CardRules.bullLines(stateOf(now), play.card, play.box).none { it in now.occupied }
+            PowerCard.ARCHER -> play.line !in now.occupied && now.owners.keys.none { play.line in now.geometry.edgesOf(it) }
             else -> now.owners[play.box] == Player.ME && before.owners[play.box] != Player.ME
         }
 
@@ -492,12 +550,30 @@ class SessionController(
             val now = confidentBoard(latest)
             if (now != null && now.geometry == before.geometry && move in now.occupied) {
                 registered()
+                match.closedLast = before.geometry.boxesOf(move)
+                    .filter { b -> before.geometry.edgesOf(b).all { it == move || it in before.occupied } }.toSet()
                 track(now)
                 moveTo(SessionState.WAITING_FOR_OPPONENT, "Move confirmed")
+                if (closesSkull(move, before)) awaitSkull()
                 return null
             }
         } while (activeMillis < deadline)
         return latest
+    }
+
+    private fun closesSkull(move: Edge, before: BoardObservation): Boolean = skullsOf(before).any { skull ->
+        val lines = skull.box?.let(before.geometry::edgesOf).orEmpty()
+        move in lines && lines.all { it == move || it in before.occupied }
+    }
+
+    /** For a moment the board looks as if the turn went on, but the game takes no input until the skull is done. */
+    private suspend fun awaitSkull() {
+        val end = activeMillis + config.skullMillis
+        while (activeMillis < end) {
+            delay(config.pollMillis)
+            if (checkpoint()) return
+        }
+        progressAt = activeMillis
     }
 
     private fun registered() {
@@ -509,8 +585,11 @@ class SessionController(
     private fun outcomeOf(seen: Observation): MatchOutcome {
         if (seen.outcome != MatchOutcome.UNKNOWN) return seen.outcome
         val board = match.last ?: return MatchOutcome.UNKNOWN
-        if (board.owners.size != board.geometry.boxCount) return MatchOutcome.UNKNOWN
-        val lead = stateOf(board).lead(Player.ME)
+        // The last box takes a moment to get its color, and the result may come first.
+        val late = if (board.occupied.size == board.geometry.edgeCount) match.closedLast - board.owners.keys else emptySet()
+        val end = stateOf(board).let { it.copy(owners = it.owners + late.associateWith { Player.ME }) }
+        if (end.owners.size != board.geometry.boxCount) return MatchOutcome.UNKNOWN
+        val lead = end.lead(Player.ME)
         return when {
             lead > 0 -> MatchOutcome.WIN
             lead < 0 -> MatchOutcome.LOSS
@@ -549,7 +628,8 @@ class SessionController(
         }
         match.apply {
             inProgress = false; last = null; this.moves = 0; evalTotal = 0; confidenceTotal = 0.0; inconsistencies = 0
-            gifts = emptySet(); cardTries.clear(); headStart = 0
+            gifts = emptySet(); forgetValues(); closedLast = emptySet(); valuesNoted = false; cardTries.clear(); opponentCards.clear(); headStart = 0
+            changed = null; changedSeen = 0
         }
         val played = _status.value.matches
         if (config.stayForNextMatch) {

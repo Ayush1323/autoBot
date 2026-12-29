@@ -3,7 +3,10 @@ package com.mindinventory.autobot.core.rules
 import com.mindinventory.autobot.core.models.BoardGeometry
 import com.mindinventory.autobot.core.models.BoardState
 import com.mindinventory.autobot.core.models.BoxId
+import com.mindinventory.autobot.core.models.Edge
+import com.mindinventory.autobot.core.models.Orientation
 import com.mindinventory.autobot.core.models.Player
+import com.mindinventory.autobot.core.models.PowerCard
 import com.mindinventory.autobot.core.models.SpecialElement
 import com.mindinventory.autobot.core.models.SpecialType
 import org.junit.Assert.assertEquals
@@ -37,7 +40,17 @@ class CardRulesTest {
     /** The opponent then won back all four boxes within the same turn: 3 lost by us, 3 more for them. */
     @Test fun gainOfTheRecordedBlast() = assertEquals(6, CardRules.blastGain(before, BoxId(5, 3)))
 
-    @Test fun gainIsWhatDrawingTheLinesAgainBrings() {
+    @Test fun gainIsWhatDrawingTheLinesAgainBrings() = drawAgain(before, 6)
+
+    /** Boxes (5,2), (5,3) and (6,3) of the other player and one of our own, (5,4), which pays its points again. */
+    @Test fun gainCountsThePointsOfTheBoxes() {
+        val points = mapOf(BoxId(5, 2) to 4, BoxId(5, 3) to 3, BoxId(6, 3) to -1, BoxId(5, 4) to 2)
+        val state = before.copy(values = points)
+        assertEquals(12, CardRules.blastGain(state, BoxId(5, 3)))
+        drawAgain(state, 12)
+    }
+
+    private fun drawAgain(before: BoardState, gain: Int) {
         var state = CardRules.blast(before, BoxId(5, 3))
         fun lead(s: BoardState) = s.score(Player.OPPONENT) - s.score(Player.ME)
         while (true) {
@@ -46,13 +59,96 @@ class CardRulesTest {
         }
         assertEquals(before.occupied, state.occupied)
         assertEquals(Player.OPPONENT, state.toMove)
-        assertEquals(6, lead(state) - lead(before))
+        assertEquals(gain, lead(state) - lead(before))
     }
 
     @Test fun noGainWhereTheTurnWouldBeLost() {
         // Box (1,1) stands alone: nothing around it is complete.
         assertNull(CardRules.blastGain(before, BoxId(1, 1)))
         assertNull(CardRules.blastGain(before, BoxId(0, 0)))
+    }
+
+    /**
+     * 2026-12-28 17:58:46, the bot's own bull: nothing but the card was tapped, and it ran through row 1, where the opponent had
+     * 14 points. Rows 0 to 5 had 8, 14, 11, 8, 8 and 3. Afterwards the score was 0-44 instead of 0-58.
+     */
+    @Test fun aBullRunsWhereTheOtherPlayerHasMostPoints() {
+        val rows = listOf(1, 3, 2, 1, 3, 2, 1)
+        val cols = listOf(2, 2, 1, 1, 3)
+        val theirs = (0..3).flatMap { r -> (2..4).map { BoxId(r, it) } } + BoxId(4, 2) + BoxId(4, 3) + BoxId(5, 2)
+        val state = BoardState(
+            geometry, theirs.flatMap(geometry::edgesOf).toSet(), theirs.associateWith { Player.OPPONENT },
+            values = geometry.allBoxes().associateWith { rows[it.row] + cols[it.col] },
+        )
+        assertEquals(1, CardRules.bullTarget(state, PowerCard.ORANGE_BULL)!!.row)
+        // As on 2026-12-28 at 18:07:56: rows with more points, but shields on them, were left alone.
+        val shielded = state.copy(shielded = theirs.filter { it.row in 1..2 }.toSet())
+        assertEquals(BoxId(0, 2).row, CardRules.bullTarget(shielded.copy(values = state.values + (BoxId(0, 2) to 3)), PowerCard.ORANGE_BULL)!!.row)
+        val after = CardRules.erase(state, CardRules.bullLines(state, PowerCard.ORANGE_BULL, BoxId(1, 2)))
+        assertEquals(14, state.score(Player.OPPONENT) - after.score(Player.OPPONENT))
+        assertNull(CardRules.bullTarget(state.copy(toMove = Player.OPPONENT), PowerCard.ORANGE_BULL))
+    }
+
+    /** 2026-12-28 14:20:54: an orange bull ran through row 2; all six upright lines were gone and five boxes had no owner. */
+    @Test fun orangeBullErasesTheUprightLinesOfARow() {
+        val full = BoardState(geometry, geometry.allEdges().toSet(), geometry.allBoxes().associateWith { Player.ME }, Player.OPPONENT)
+        val lines = CardRules.bullLines(full, PowerCard.ORANGE_BULL, BoxId(2, 3))
+        assertEquals((0..5).map { Edge(Orientation.VERTICAL, 2, it) }.toSet(), lines)
+        val after = CardRules.erase(full, lines)
+        assertEquals(geometry.allBoxes().filter { it.row != 2 }.toSet(), after.owners.keys)
+        assertEquals(Player.OPPONENT, after.toMove)
+    }
+
+    /** 2026-12-28 14:22:25: a blue bull did the same to the level lines of column 1. */
+    @Test fun blueBullErasesTheLevelLinesOfAColumn() {
+        val lines = CardRules.bullLines(before, PowerCard.BLUE_BULL, BoxId(5, 1))
+        assertEquals((0..7).map { Edge(Orientation.HORIZONTAL, it, 1) }.toSet(), lines)
+    }
+
+    /** 2026-12-28 14:02:07: the archer erased line H3,4 between two boxes of the opponent, 12-8 to 12-6; drawing it again made 14-6. */
+    @Test fun archerWinsTheTwoBoxesBesideALine() {
+        val line = Edge(Orientation.HORIZONTAL, 3, 4)
+        val two = listOf(BoxId(2, 4), BoxId(3, 4))
+        val state = BoardState(geometry, two.flatMap(geometry::edgesOf).toSet(), two.associateWith { Player.OPPONENT })
+        assertEquals(4, CardRules.shotGain(state, line))
+        val after = CardRules.erase(state, setOf(line))
+        assertEquals(emptyMap<BoxId, Player>(), after.owners)
+        val again = Rules.apply(after, line)
+        assertEquals(true, again.extraTurn)
+        assertEquals(two.associateWith { Player.ME }, again.state.owners)
+        assertNull("nothing complete beside it", CardRules.shotGain(state, Edge(Orientation.HORIZONTAL, 6, 0)))
+        assertNull("shielded", CardRules.shotGain(state.copy(shielded = setOf(two[0])), line))
+    }
+
+    /**
+     * 2026-12-28 18:52:04: the bot tapped line V4,2 (10 points beside it), but the game erased H4,2 with 11, and the score went from
+     * 6-63 to 6-52. At 18:06:56 it left two lines with 11 alone because of a shield and took one with 10.
+     */
+    @Test fun theArcherShootsWhereTheOtherPlayerHasMostPoints() {
+        val rows = listOf(1, 2, 3, 2, 3, 2, 1)
+        val cols = listOf(2, 1, 3, 2, 1)
+        val mine = setOf(BoxId(0, 2), BoxId(0, 3))
+        val theirs = setOf(BoxId(0, 0), BoxId(1, 0), BoxId(1, 3), BoxId(1, 4), BoxId(2, 0), BoxId(2, 1), BoxId(6, 1)) +
+            (3..5).flatMap { r -> (0..2).map { BoxId(r, it) } }
+        val state = BoardState(
+            geometry, (mine + theirs).flatMap(geometry::edgesOf).toSet(),
+            mine.associateWith { Player.ME } + theirs.associateWith { Player.OPPONENT },
+            values = geometry.allBoxes().associateWith { rows[it.row] + cols[it.col] },
+        )
+        val line = Edge(Orientation.HORIZONTAL, 4, 2)
+        assertEquals(line, CardRules.archerTarget(state))
+        assertEquals(11, state.score(Player.OPPONENT) - CardRules.erase(state, setOf(line)).score(Player.OPPONENT))
+        assertEquals(Edge(Orientation.HORIZONTAL, 4, 0), CardRules.archerTarget(state.copy(shielded = setOf(BoxId(4, 2), BoxId(2, 0)))))
+        assertNull(CardRules.archerTarget(BoardState(geometry)))
+    }
+
+    @Test fun penguinCompletesABoxAndKeepsTheTurn() {
+        val box = BoxId(3, 3)
+        val state = BoardState(geometry, geometry.edgesOf(box).take(2).toSet())
+        val after = CardRules.deliver(state, box)
+        assertEquals(mapOf(box to Player.ME), after.owners)
+        assertEquals(Player.ME, after.toMove)
+        assertEquals(4, after.occupied.size)
     }
 
     @Test fun maskedManTurnsOneBox() {

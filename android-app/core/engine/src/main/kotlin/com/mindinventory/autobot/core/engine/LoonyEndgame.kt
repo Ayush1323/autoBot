@@ -17,7 +17,7 @@ class LoonyEndgame {
     /** Chains and loops of plain boxes, by length. */
     fun value(chains: List<Int>, loops: List<Int> = emptyList()): Int {
         require(chains.all { it >= 1 } && loops.all { it >= 4 }) { "Bad chain or loop length" }
-        return solve((chains.map { part(it, if (it >= 3) 2 else 0) } + loops.map { part(it, 4) }).sorted())
+        return solve((chains.map { part(it, if (it >= 3) 2 else NONE) } + loops.map { part(it, 4) }).sorted())
     }
 
     internal fun value(p: Position, structures: List<RawStructure>): Int =
@@ -45,13 +45,13 @@ class LoonyEndgame {
         return value
     }
 
-    /** Points left behind when the responder declines, or 0 if that is not possible. */
+    /** Points left behind when the responder declines, or [NONE] if that is not possible. */
     private fun declineCost(p: Position, s: RawStructure): Int {
         val w = IntArray(s.boxes.size) { p.points[s.boxes[it]] }
         val n = w.size
         if (s.kind == StructureKind.CHAIN) {
             // The opener chooses the end at which the last two boxes remain.
-            return if (n < 3) 0 else maxOf(w[0] + w[1], w[n - 1] + w[n - 2])
+            return if (n < 3) NONE else maxOf(w[0] + w[1], w[n - 1] + w[n - 2])
         }
         val windows = IntArray(n) { w[it] + w[(it + 1) % n] + w[(it + 2) % n] + w[(it + 3) % n] }
         // Opening between boxes i - 1 and i rules out the windows that contain both; the responder has the rest.
@@ -65,9 +65,9 @@ class LoonyEndgame {
         for (i in parts.indices) {
             if (i > 0 && parts[i] == parts[i - 1]) continue
             val rest = solve(parts.subList(0, i) + parts.subList(i + 1, parts.size))
-            val total = parts[i] shr COST_BITS
-            val cost = parts[i] and (1 shl COST_BITS) - 1
-            val reply = if (cost == 0) total + rest else total - cost + abs(cost + rest)
+            val total = total(parts[i])
+            val cost = cost(parts[i])
+            val reply = if (cost == NONE) total + rest else total - cost + abs(cost + rest)
             best = maxOf(best, -reply)
         }
         memo[parts] = best
@@ -75,14 +75,20 @@ class LoonyEndgame {
     }
 
     internal companion object {
-        private const val COST_BITS = 8
+        private const val COST_BITS = 9
+
+        /** Added to both numbers of a part, which can be negative when some boxes cost points. */
+        private const val SHIFT = 200
+
+        /** The cost of a part that cannot be declined. */
+        const val NONE = -SHIFT
         private const val SLOTS = 1 shl 14
 
-        /** A chain or loop worth [total] points of which [cost] stay behind when it is declined; 0 if it cannot be. */
-        fun part(total: Int, cost: Int) = (total shl COST_BITS) or cost
+        /** A chain or loop worth [total] points of which [cost] stay behind when it is declined. */
+        fun part(total: Int, cost: Int) = (total + SHIFT shl COST_BITS) or cost + SHIFT
 
-        fun total(part: Int) = part shr COST_BITS
+        fun total(part: Int) = (part shr COST_BITS) - SHIFT
 
-        fun cost(part: Int) = part and (1 shl COST_BITS) - 1
+        fun cost(part: Int) = (part and (1 shl COST_BITS) - 1) - SHIFT
     }
 }

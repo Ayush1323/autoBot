@@ -11,12 +11,19 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.BeforeClass
 import org.junit.Test
+import java.awt.Color
+import java.awt.Rectangle
 import java.io.File
 import javax.imageio.ImageIO
 
 class RealScreenshotBoardTest {
-    private fun read(name: String, profile: DetectorProfile = DetectorProfile.THREE_HUNDRED_MIND): BoardObservation {
+    private fun read(
+        name: String,
+        profile: DetectorProfile = DetectorProfile.THREE_HUNDRED_MIND,
+        covered: Rectangle? = null,
+    ): BoardObservation {
         val i = ImageIO.read(File("../classification/src/test/resources/fixtures/$name"))
+        if (covered != null) i.createGraphics().apply { color = Color.GREEN }.fill(covered)
         val image = ArgbImage(i.width, i.height, i.getRGB(0, 0, i.width, i.height, null, 0, i.width))
         return LatticeBoardDetector(profile).detect(image)!!
     }
@@ -88,9 +95,78 @@ class RealScreenshotBoardTest {
         assertEquals(4 to 2, score("disco-dimmed.jpg"))
     }
 
+    /**
+     * The arena above 1600 trophies: a box is worth the number above its column times the number beside its row. Added up over
+     * the boxes of each player, that has to be the score that the game shows in the same picture. A shield tints boxes purple; in
+     * these matches it was the opponent's, and only with those boxes is the score right.
+     */
+    @Test fun multipliersGiveTheScoreTheGameShows() {
+        fun score(name: String, cols: List<Int>, rows: List<Int>, shielded: Int): Pair<Int, Int> {
+            val board = read("../phone/$name.jpg")
+            assertTrue("$name ${board.confidence}", board.confidence >= 0.85)
+            for (box in board.geometry.allBoxes()) assertEquals("$name $box", rows[box.row] * cols[box.col], board.values[box])
+            assertEquals(name, shielded, board.shielded.size)
+            assertTrue(name, board.shielded.all { board.owners[it] == Player.OPPONENT })
+            fun of(player: Player) = board.owners.filterValues { it == player }.keys.sumOf { board.values.getValue(it) }
+            return of(Player.ME) to of(Player.OPPONENT)
+        }
+        assertEquals(58 to 47, score("multipliers-shields", listOf(3, 1, 2, 1, 2), listOf(1, 3, 2, 2, 3, 1, 1), 4))
+        val cols = listOf(3, 2, 1, 1, 2)
+        val rows = listOf(2, 1, 3, 3, 1, 2, 1)
+        assertEquals(39 to 15, score("multipliers-my-turn", cols, rows, 0))
+        assertEquals(47 to 41, score("multipliers-all-shielded", cols, rows, 11))
+    }
+
+    /** A flying tile and sparks are close to some labels. One that is half covered gives no points for its row. */
+    @Test fun aCoveredMultiplierIsNotGuessed() {
+        val rows = listOf(2, 1, 3, 3, 1, 2, 1)
+        val cols = listOf(3, 2, 1, 1, 2)
+        fun values(covered: Rectangle?): Map<BoxId, Int> {
+            val values = read("../phone/multipliers-covered.jpg", covered = covered).values
+            for ((box, points) in values) assertEquals("$box", rows[box.row] * cols[box.col], points)
+            return values
+        }
+        assertEquals(35, values(null).size)
+        // Row 3 has its label at x 65 to 115, y 1561 to 1609.
+        for (cover in listOf(Rectangle(100, 1540, 40, 90), Rectangle(40, 1540, 50, 90), Rectangle(40, 1590, 100, 40))) {
+            val left = values(cover)
+            assertEquals("$cover", (0..6).toSet() - 3, left.keys.map { it.row }.toSet())
+            assertEquals(30, left.size)
+        }
+    }
+
+    /** The Mexico arena: a box is worth the number of its column plus that of its row, and some have a skull. */
+    @Test fun sumsAndSkullsAreRead() {
+        fun check(name: String, cols: List<Int>, rows: List<Int>, skulls: Set<Pair<Int, Int>>, shielded: Int) {
+            val board = read("../phone/$name.jpg")
+            assertTrue("$name ${board.confidence}", board.confidence >= 0.85)
+            // A row or column whose label is covered by a spark has no points.
+            for ((box, points) in board.values) assertEquals("$name $box", rows[box.row] + cols[box.col], points)
+            assertTrue("$name ${board.values.size}", board.values.size >= 28)
+            assertEquals(name, skulls, board.specials.map { it.box!!.row to it.box!!.col }.toSet())
+            assertTrue(name, board.specials.all { it.type == SpecialType.SKULL })
+            assertEquals(name, shielded, board.shielded.size)
+        }
+        val five = setOf(0 to 3, 2 to 1, 3 to 0, 5 to 2, 6 to 4)
+        check("sums-skulls", listOf(2, 3, 1, 2, 1), listOf(1, 3, 2, 1, 3, 2, 1), five, 0)
+        check("sums-shields", listOf(2, 1, 1, 2, 3), listOf(1, 3, 1, 2, 3, 1, 2), setOf(3 to 4, 5 to 1), 12)
+    }
+
+    /** The genie gave two boxes under a shield to the bot. Their green has a tint too; without it the result stayed unknown. */
+    @Test fun shieldedBoxesOfBothPlayersAreRead() {
+        val board = read("../phone/sums-soldier.jpg")
+        assertTrue("${board.confidence}", board.confidence >= 0.85)
+        val mine = setOf(BoxId(2, 0), BoxId(6, 0))
+        assertEquals(mine, board.shielded.filter { board.owners[it] == Player.ME }.toSet())
+        assertEquals(8, board.shielded.size)
+        assertEquals(21, board.owners.values.count { it == Player.OPPONENT })
+        assertEquals(11, board.owners.values.count { it == Player.ME })
+    }
+
     @Test fun boardsWithoutALegendHaveNoPoints() {
         for (name in listOf("your-turn-black.png", "christmas-your-turn.png", "jungle-5x5.png", "gifts-soldier-ready.jpg", "beetles.jpg")) {
             assertEquals(name, emptyMap<BoxId, Int>(), read("../phone/$name").values)
+            assertEquals(name, emptySet<BoxId>(), read("../phone/$name").shielded)
         }
     }
 

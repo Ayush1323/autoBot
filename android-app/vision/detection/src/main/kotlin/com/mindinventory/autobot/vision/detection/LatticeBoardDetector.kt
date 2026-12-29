@@ -27,6 +27,7 @@ import kotlin.math.roundToInt
  * The OpenCV native library must be loaded before [detect] is called.
  *
  * With [DetectorProfile.boxLegend], boxes with a picture get the points that the [BoxLegend] on the screen shows.
+ * With [DetectorProfile.multipliers], boxes get the points that the [Multipliers] of their column and row give, and skulls are found.
  * Of the special elements only gifts are identified, when [DetectorProfile.giftBoxes] is set. Others
  * (hearts, spiders, beetles) are NOT: an empty [BoardObservation.specials] does not mean the board has none.
  *
@@ -83,9 +84,11 @@ class LatticeBoardDetector(private val profile: DetectorProfile = DetectorProfil
         }
 
         val owners = HashMap<BoxId, Player>()
-        val gifts = ArrayList<SpecialElement>()
+        val specials = ArrayList<SpecialElement>()
         val values = HashMap<BoxId, Int>()
+        val shielded = HashSet<BoxId>()
         val legend = if (profile.boxLegend) BoxLegend.find(image) else null
+        val multipliers = if (profile.multipliers && legend == null) Multipliers.find(image, dots) else null
         for (box in geometry.allBoxes()) {
             val enclosed = geometry.edgesOf(box).all { it in occupied }
             if (legend != null) {
@@ -95,8 +98,17 @@ class LatticeBoardDetector(private val profile: DetectorProfile = DetectorProfil
                 if (content.owner != null) if (enclosed) owners[box] = content.owner else ambiguities++
                 continue
             }
+            multipliers?.pointsOf(box.row, box.col)?.let { values[box] = it }
             val reading = readBox(image, dots[box.row][box.col], dots[box.row + 1][box.col + 1])
-            if (reading.gift && !enclosed) gifts.add(SpecialElement(SpecialType.GIFT, box))
+            if (reading.shielded && enclosed) {
+                shielded.add(box)
+                owners[box] = reading.owner!!
+                continue
+            }
+            if (reading.gift && !enclosed) specials.add(SpecialElement(SpecialType.GIFT, box))
+            if (multipliers?.added == true && !enclosed && isSkull(image, dots[box.row][box.col], dots[box.row + 1][box.col + 1])) {
+                specials.add(SpecialElement(SpecialType.SKULL, box))
+            }
             when {
                 reading.owner != null && enclosed -> owners[box] = reading.owner
                 profile.adaptToTheme -> {
@@ -123,7 +135,7 @@ class LatticeBoardDetector(private val profile: DetectorProfile = DetectorProfil
         if ((wrongRows || wrongCols) && !square) confidence = min(confidence, 0.2)
 
         if (confidence >= REMEMBER_CONFIDENCE) lastDrawn = occupied
-        return BoardObservation(geometry, occupied, owners, gifts, dots, confidence.coerceIn(0.0, 1.0), values)
+        return BoardObservation(geometry, occupied, owners, specials, dots, confidence.coerceIn(0.0, 1.0), values, shielded)
     }
 
     private fun isExpected(lattice: Lattice) = profile.expectedDotRows != 0 && profile.expectedDotCols != 0 &&
@@ -363,7 +375,7 @@ class LatticeBoardDetector(private val profile: DetectorProfile = DetectorProfil
 
     private class BoxReading(
         val owner: Player?, val unclear: Boolean, val blocked: Boolean = false, val plain: Boolean = false,
-        val gift: Boolean = false,
+        val gift: Boolean = false, val shielded: Boolean = false,
     )
 
     /** Samples the central half of a box. */
@@ -375,6 +387,8 @@ class LatticeBoardDetector(private val profile: DetectorProfile = DetectorProfil
         var plain = 0
         var wrapping = 0
         var ribbon = 0
+        var shieldOfMine = 0
+        var shieldOfTheirs = 0
         for (i in 0 until BOX_SAMPLES) for (j in 0 until BOX_SAMPLES) {
             val x = topLeft.x + (bottomRight.x - topLeft.x) * (0.25f + 0.5f * i / (BOX_SAMPLES - 1))
             val y = topLeft.y + (bottomRight.y - topLeft.y) * (0.25f + 0.5f * j / (BOX_SAMPLES - 1))
@@ -382,6 +396,8 @@ class LatticeBoardDetector(private val profile: DetectorProfile = DetectorProfil
             if (matches(pixel, profile.itemColors)) item++
             if (isWrapping(pixel)) wrapping++
             if (isRibbon(pixel)) ribbon++
+            if (isShieldOfMine(pixel)) shieldOfMine++
+            if (isShieldOfTheirs(pixel)) shieldOfTheirs++
             if (matches(pixel, boxColors, THEME_TOLERANCE)) plain++
             if (matches(pixel, profile.meFillColors)) mine++
             else if (matches(pixel, profile.opponentFillColors)) theirs++
@@ -392,6 +408,8 @@ class LatticeBoardDetector(private val profile: DetectorProfile = DetectorProfil
         val them = theirs / total
         val noise = profile.ownerNoiseFraction
         return when {
+            shieldOfMine / total >= SHIELD_FRACTION -> BoxReading(Player.ME, false, shielded = true)
+            shieldOfTheirs / total >= SHIELD_FRACTION -> BoxReading(Player.OPPONENT, false, shielded = true)
             item / total >= ITEM_FRACTION && me < profile.ownerFraction && them < profile.ownerFraction ->
                 BoxReading(
                     null, false, blocked = true,
@@ -403,6 +421,22 @@ class LatticeBoardDetector(private val profile: DetectorProfile = DetectorProfil
         }
     }
 
+    /** The skull of the Mexico arena: pale bone around purple eyes. In 209 of 209 pictures of one it had 25 % and 12 %, no other box both. */
+    private fun isSkull(image: ArgbImage, topLeft: PixelPoint, bottomRight: PixelPoint): Boolean {
+        var bone = 0
+        var eyes = 0
+        for (i in 0 until SKULL_SAMPLES) for (j in 0 until SKULL_SAMPLES) {
+            val x = topLeft.x + (bottomRight.x - topLeft.x) * (0.25f + 0.5f * i / (SKULL_SAMPLES - 1))
+            val y = topLeft.y + (bottomRight.y - topLeft.y) * (0.2f + 0.6f * j / (SKULL_SAMPLES - 1))
+            val pixel = pixelAt(image, x.roundToInt(), y.roundToInt()) ?: continue
+            val (r, g, b) = Triple(pixel shr 16 and 0xFF, pixel shr 8 and 0xFF, pixel and 0xFF)
+            if (minOf(r, g, b) >= 150 && maxOf(r, g, b) - minOf(r, g, b) <= 45) bone++
+            if (b >= 70 && b - g >= 30 && b >= r && r - g >= 5 && r <= 150) eyes++
+        }
+        val total = SKULL_SAMPLES * SKULL_SAMPLES
+        return bone * 5 >= total && eyes * 12 >= total
+    }
+
     /** Blue paper with a pink ribbon. A beetle is blue too, but has no pink. */
     private fun isWrapping(pixel: Int): Boolean {
         val (r, g, b) = Triple(pixel shr 16 and 0xFF, pixel shr 8 and 0xFF, pixel and 0xFF)
@@ -412,6 +446,18 @@ class LatticeBoardDetector(private val profile: DetectorProfile = DetectorProfil
     private fun isRibbon(pixel: Int): Boolean {
         val (r, g, b) = Triple(pixel shr 16 and 0xFF, pixel shr 8 and 0xFF, pixel and 0xFF)
         return r >= 120 && g <= r / 2 && b >= r / 4 && b <= r * 3 / 4
+    }
+
+    /** The pale purple of the other player's box under a turtle's shield. A glow runs over it, so a part may be lighter. */
+    private fun isShieldOfTheirs(pixel: Int): Boolean {
+        val (r, g, b) = Triple(pixel shr 16 and 0xFF, pixel shr 8 and 0xFF, pixel and 0xFF)
+        return r in 160..224 && b in 144..212 && g in 52..152 && r - g >= 48 && b - g >= 40
+    }
+
+    /** The same over the green of the bot's boxes. A box without a shield is a purer green, with blue below 60. */
+    private fun isShieldOfMine(pixel: Int): Boolean {
+        val (r, g, b) = Triple(pixel shr 16 and 0xFF, pixel shr 8 and 0xFF, pixel and 0xFF)
+        return r in 50..165 && g in 185..255 && b in 95..175 && g - r >= 70 && g - b >= 60
     }
 
     /** A drawn line one step beyond the fitted lattice suggests that a row or column was not found. */
@@ -458,6 +504,7 @@ class LatticeBoardDetector(private val profile: DetectorProfile = DetectorProfil
         const val SAMPLES = 21
         const val PULSING_TOLERANCE = 12
         const val BOX_SAMPLES = 9
+        const val SKULL_SAMPLES = 12
         /** Dots are pale in every theme: no color channel is below this. */
         const val PALE = 160
         val CORNERS = floatArrayOf(0.17f, 0.83f)
@@ -474,6 +521,7 @@ class LatticeBoardDetector(private val profile: DetectorProfile = DetectorProfil
         const val SHAPE_SHARE = 0.85
         const val ITEM_FRACTION = 0.12
         const val GIFT_FRACTION = 0.2
+        const val SHIELD_FRACTION = 0.75
         val KERNELS = intArrayOf(0, 3, 5, 7, 9, 11, 13, 17, 21, 27, 33, 41, 51)
     }
 }

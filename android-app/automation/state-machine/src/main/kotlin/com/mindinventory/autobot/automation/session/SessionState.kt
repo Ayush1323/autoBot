@@ -63,6 +63,8 @@ data class SessionConfig(
     val cardUnusedMillis: Long = 2_500,
     /** How often each card is tried in one match when it shows no effect. */
     val cardTries: Int = 2,
+    /** How long after closing a box with a skull no input is sent. The game takes about two seconds until it shows what follows. */
+    val skullMillis: Long = 3_000,
 )
 
 data class SessionStatus(

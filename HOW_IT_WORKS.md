@@ -130,11 +130,11 @@ A wrong tap can lose a match, so waiting is better. Before a tap, all of these m
 5. **Android app:** connect screen capture, tapping, the START button and the stop button.
 6. **Real matches:** play, read the diary, find the mistake, fix it, run all tests, play again.
 
-Version 0.5.4 passed all 208 tests.
+Version 0.5.9 passed all 244 tests that ran (one is skipped).
 
 ## Results
 
-The bot won 13 of 16 recorded matches, played on one phone on 25 December 2026. This is too few to promise a win rate. The bot's score is first.
+The bot won 13 of 16 recorded matches on 25 December 2026, and version 0.5.6 won all 8 of its matches on 28 December. On the same day version 0.5.7 lost both of its matches and versions 0.5.8 and 0.5.9 won one each. All were on one phone. Version 0.5.4 also played on 27 and 28 December, with wins and losses that are not in this table. This is too few to promise a win rate. The bot's score is first (18–17 is in boxes).
 
 | Version | Won | Lost |
 |---|---|---|
@@ -144,12 +144,17 @@ The bot won 13 of 16 recorded matches, played on one phone on 25 December 2026. 
 | 0.5.2 | 29–16, and one more win | 17–28 |
 | 0.5.3 | 25–20, 32–13 | |
 | 0.5.4 | 26–19, 41–16 | |
+| 0.5.6 | 18–17, 64–62, 94–32, 78–48, 82–44, 86–50, 61–60, 84–47 | |
+| 0.5.7 | | 28–99, 52–76 |
+| 0.5.8 | 89–47 | |
+| 0.5.9 | 87–53 | |
 
 ## What it cannot do yet
 
 - It cannot promise a win. A strong player with good power cards can beat it.
-- It uses two power cards, the soldier and the masked man. Other cards are left alone until we know exactly what they do.
-- In the new disco arena, boxes are worth +4, +3, +2 or −1 points. Version 0.5.4 does not know this. Using the points is still being built.
+- It has used five power cards in real matches: the soldier, the masked man, the archer, the penguin and the orange bull. It can also use the blue bull, but this is not yet tried in a real match. Other cards are left alone until we know exactly what they do.
+- In the disco arena boxes are worth +4, +3, +2 or −1 points, and in the next arena row number × column number (x1 to x3). The bot reads these points and plays for them. In the x1 to x3 arena it won its first five real matches. In the Mexico arena a box is worth row number + column number, and closing a box with a skull opens other boxes again. Version 0.5.6 won three matches there without knowing these rules. Version 0.5.7 knew them but lost two, against opponents with strong cards, and it did not recognize one of its own cards. Version 0.5.8 fixed that and won its only match there. Version 0.5.9 counts lost points like the game does and won its only match so far. The disco points are not yet proven in a real match.
+- It does not know when the dragon burns a corner of the board.
 - It does not start matches. A person opens each one.
 - It was only tested on one phone in real matches. Other screen shapes may not work.
 

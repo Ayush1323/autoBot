@@ -36,6 +36,46 @@ fun withValues(state: BoardState, random: Random) = state.copy(
     },
 )
 
+/** [state] with x1 to x3 for every row and column, as in the arena above 1600 trophies: a box is worth their product. */
+fun withMultipliers(state: BoardState, random: Random): BoardState {
+    val rows = List(state.geometry.boxRows) { 1 + random.nextInt(3) }
+    val cols = List(state.geometry.boxCols) { 1 + random.nextInt(3) }
+    return state.copy(values = state.geometry.allBoxes().associateWith { rows[it.row] * cols[it.col] })
+}
+
+/** [state] with +1 to +3 for every row and column and five skulls, as in the Mexico arena: a box is worth both numbers together. */
+fun withSums(state: BoardState, random: Random, skulls: Int = 5): BoardState = state.copy(
+    values = sums(state.geometry, random),
+    specials = state.geometry.allBoxes().shuffled(random).take(skulls).map { SpecialElement(SpecialType.SKULL, it) },
+)
+
+fun sums(geometry: BoardGeometry, random: Random): Map<BoxId, Int> {
+    val rows = List(geometry.boxRows) { 1 + random.nextInt(3) }
+    val cols = List(geometry.boxCols) { 1 + random.nextInt(3) }
+    return geometry.allBoxes().associateWith { rows[it.row] + cols[it.col] }
+}
+
+/**
+ * The board after [state]'s player used the phoenix: in one row or column of boxes, up to four lines are drawn that leave
+ * boxes with a single missing line, as many as possible. That fits the five recorded uses; which of several equal ones is not known.
+ */
+fun phoenix(state: BoardState): BoardState {
+    val g = state.geometry
+    fun missing(b: BoxId, lines: Set<Edge>) = g.edgesOf(b).filter { it !in lines }
+    val lanes = g.allBoxes().groupBy { it.row }.values + g.allBoxes().groupBy { it.col }.values
+    val best = lanes.map { lane ->
+        var lines = state.occupied
+        repeat(4) {
+            val next = lane.filter { missing(it, lines).size == 2 }.flatMap { missing(it, lines) }.distinct()
+                .filter { e -> g.boxesOf(e).none { missing(it, lines).size == 1 } }
+                .maxByOrNull { e -> g.boxesOf(e).count { missing(it, lines).size == 2 } } ?: return@repeat
+            lines = lines + next
+        }
+        lines
+    }.maxBy { lines -> g.allBoxes().count { missing(it, lines).size == 1 } }
+    return state.copy(occupied = best)
+}
+
 /** Independent exhaustive solver with no pruning or chain knowledge. Small boards only. */
 class BruteForce(
     private val geometry: BoardGeometry, specials: List<SpecialElement> = emptyList(), values: Map<BoxId, Int> = emptyMap(),

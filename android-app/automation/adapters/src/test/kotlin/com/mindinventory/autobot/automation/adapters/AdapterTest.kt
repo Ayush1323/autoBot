@@ -60,6 +60,7 @@ private class Rig(moveGesture: MoveGesture = MoveGesture.TAP_EDGE, policy: Autho
     /** Draws a pattern at this brightness (0 to 255) instead of [fill]; it moves with [shift]. */
     var pattern = 0
     var shift = 0
+
     val gestures = mutableListOf<List<PixelPoint>>()
 
     val adapter = ScreenGameAdapter(
@@ -151,6 +152,43 @@ class PlayCardTest {
         }
         assertTrue(rig.adapter.playCard(PowerCard.SOLDIER, box) { true } is ExecuteResult.Rejected)
         assertEquals(listOf(card), rig.gestures)
+    }
+
+    private fun rigWith(card: PowerCard) = rig().apply {
+        cards = CardTable(own = listOf(CardSlot(CardState.READY, card, PixelPoint(20f, 30f))))
+    }
+
+    @Test fun archerAimsAtTheLine() = runTest {
+        val rig = rigWith(PowerCard.ARCHER)
+        assertEquals(ExecuteResult.Sent, rig.adapter.playCard(PowerCard.ARCHER, box, H) { true })
+        assertEquals(listOf(card, listOf(PixelPoint(50f, 200f))), rig.gestures)
+        val free = rigWith(PowerCard.ARCHER)
+        assertTrue(free.adapter.playCard(PowerCard.ARCHER, box, V) { true } is ExecuteResult.Rejected)
+        assertTrue(free.gestures.isEmpty())
+    }
+
+    /** The game chooses the row, so only the card is tapped. */
+    @Test fun aBullIsNotAimed() = runTest {
+        for (bull in listOf(PowerCard.ORANGE_BULL, PowerCard.BLUE_BULL)) {
+            val rig = rigWith(bull)
+            assertEquals(ExecuteResult.Sent, rig.adapter.playCard(bull, box) { true })
+            assertEquals(listOf(card), rig.gestures)
+        }
+    }
+
+    /** Around an open box a tap could draw a line, so it is sent only while the game shows the view of the card. */
+    @Test fun penguinIsAimedOnlyInItsOwnView() = runTest {
+        fun open() = rigWith(PowerCard.PENGUIN).apply {
+            owners = emptyMap()
+            occupied = GEOMETRY.edgesOf(box).take(2).toSet()
+        }
+        val plain = open()
+        assertTrue(plain.adapter.playCard(PowerCard.PENGUIN, box) { true } is ExecuteResult.Rejected)
+        assertEquals(listOf(card), plain.gestures)
+        val rig = open()
+        rig.onCapture = { rig.screen = if (rig.captures == 1 || rig.gestures.size == 2) myTurn else choosing }
+        assertEquals(ExecuteResult.Sent, rig.adapter.playCard(PowerCard.PENGUIN, box) { true })
+        assertEquals(listOf(card, middle), rig.gestures)
     }
 
     @Test fun nothingUnlessEverythingIsRight() = runTest {

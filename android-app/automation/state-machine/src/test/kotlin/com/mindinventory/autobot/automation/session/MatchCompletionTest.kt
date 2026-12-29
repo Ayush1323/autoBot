@@ -53,6 +53,25 @@ class MatchCompletionTest {
         }
     }
 
+    /** The result came before the last box had its color, as on 2026-12-28 at 18:01 with 61-60. */
+    @Test fun theLastBoxCountsForWhoClosedIt() = runTest {
+        val last = BoxId(0, 0)
+        val line = GEOMETRY.edgesOf(last).first()
+        val before = owners(3) - last
+        val h = Harness(this)
+        h.adapter.current = obs(ScreenState.PLAYER_TURN, full - line, owners = before)
+        h.adapter.onExecute = {
+            h.adapter.current = obs(ScreenState.PLAYER_TURN, full, owners = before)
+            ExecuteResult.Sent
+        }
+        h.start()
+        h.advance(3_000)
+        assertEquals(listOf(line), h.sent.map { it.move })
+        h.adapter.current = obs(ScreenState.MATCH_RESULT)
+        h.advance(2_000)
+        assertEquals(MatchOutcome.WIN, h.log.matches.single().outcome)
+    }
+
     /** Two boxes each, but the first one had a gift in it while it was open. */
     @Test fun giftsDecideTheOutcome() = runTest {
         val gift = BoxId(0, 0)

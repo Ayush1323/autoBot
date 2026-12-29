@@ -57,6 +57,8 @@ data class DetectorProfile(
     val squareBoards: List<Int> = emptyList(),
     /** Read the points and owners of boxes with a picture, if the screen has a [BoxLegend]. */
     val boxLegend: Boolean = false,
+    /** Read the points of the boxes from the [Multipliers] around the board, if the screen has them. */
+    val multipliers: Boolean = false,
 ) {
     init {
         // Loose limits would let covered or unclear edges read as free with high confidence.
@@ -94,6 +96,7 @@ data class DetectorProfile(
         if (adaptToTheme) put("adaptToTheme", true)
         if (giftBoxes) put("giftBoxes", true)
         if (boxLegend) put("boxLegend", true)
+        if (multipliers) put("multipliers", true)
         if (squareBoards.isNotEmpty()) put("squareBoards", squareBoards.joinToString(","))
         if (itemColors.isNotEmpty()) put("itemColors", colors(itemColors))
     }
@@ -132,6 +135,7 @@ data class DetectorProfile(
             adaptToTheme = true,
             giftBoxes = true,
             boxLegend = true,
+            multipliers = true,
             squareBoards = listOf(3, 5, 6), // the jungle match goes from 2x2 over 4x4 to 5x5 boxes
             meFillColors = listOf(0x2EF505),
             opponentFillColors = listOf(0xFF0570),
@@ -178,6 +182,7 @@ data class DetectorProfile(
                 p.getProperty("giftBoxes")?.trim()?.toBoolean() ?: d.giftBoxes,
                 p.getProperty("squareBoards")?.split(",")?.map { it.trim().toInt() } ?: d.squareBoards,
                 p.getProperty("boxLegend")?.trim()?.toBoolean() ?: d.boxLegend,
+                p.getProperty("multipliers")?.trim()?.toBoolean() ?: d.multipliers,
             )
         }
     }

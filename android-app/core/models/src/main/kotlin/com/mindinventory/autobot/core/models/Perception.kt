@@ -29,6 +29,8 @@ data class BoardObservation(
     val confidence: Double,
     /** Points of the boxes whose picture was recognized, in arenas that show a legend. */
     val values: Map<BoxId, Int> = emptyMap(),
+    /** Boxes tinted by the turtle's shield. They are in [owners] too. */
+    val shielded: Set<BoxId> = emptySet(),
 )
 
 interface ScreenClassifier {

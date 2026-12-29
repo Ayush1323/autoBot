@@ -189,15 +189,15 @@ internal object LegendNumber {
     /** [cells] holds how much of each cell of a [COLS] x [ROWS] grid is filled, row by row, from 0 to 9. */
     internal class Glyph(val width: Int, val height: Int, val cells: List<Int>)
 
-    /** The shapes from left to right, separated by empty columns. */
-    internal fun glyphs(image: ArgbImage, left: Int, top: Int, right: Int, bottom: Int): List<Glyph> {
+    /** The shapes from left to right, separated by empty columns. [isInk] tells the color of the digits. */
+    internal fun glyphs(
+        image: ArgbImage, left: Int, top: Int, right: Int, bottom: Int,
+        isInk: (r: Int, g: Int, b: Int) -> Boolean = { r, g, b -> r > 150 && (g > 150 && b > 150 || g < 70 && b < 70) },
+    ): List<Glyph> {
         fun ink(x: Int, y: Int): Boolean {
             if (x !in 0 until image.width || y !in 0 until image.height) return false
             val p = image[x, y]
-            val r = p shr 16 and 255
-            val g = p shr 8 and 255
-            val b = p and 255
-            return r > 150 && (g > 150 && b > 150 || g < 70 && b < 70)
+            return isInk(p shr 16 and 255, p shr 8 and 255, p and 255)
         }
         val result = ArrayList<Glyph>()
         var start = -1
@@ -205,12 +205,16 @@ internal object LegendNumber {
             val filled = x <= right && (top..bottom).count { ink(x, it) } >= 2
             if (filled && start < 0) start = x
             if (!filled && start >= 0) {
-                val rows = (top..bottom).filter { y -> (start until x).any { ink(it, y) } }
-                val width = x - start
+                // Signs and digits are in one piece. What is above or below, with empty rows between, is a spark flying past.
+                val rows = pieces((top..bottom).filter { y -> (start until x).any { ink(it, y) } })
+                    .maxBy { piece -> piece.sumOf { y -> (start until x).count { ink(it, y) } } }
+                val columns = (start until x).filter { c -> rows.any { ink(c, it) } }
+                val from = columns.first()
+                val width = columns.last() - from + 1
                 val height = rows.last() - rows.first() + 1
                 val cells = List(ROWS * COLS) { i ->
-                    val x0 = start + i % COLS * width / COLS
-                    val x1 = maxOf(x0 + 1, start + (i % COLS + 1) * width / COLS)
+                    val x0 = from + i % COLS * width / COLS
+                    val x1 = maxOf(x0 + 1, from + (i % COLS + 1) * width / COLS)
                     val y0 = rows.first() + i / COLS * height / ROWS
                     val y1 = maxOf(y0 + 1, rows.first() + (i / COLS + 1) * height / ROWS)
                     var n = 0
@@ -224,8 +228,16 @@ internal object LegendNumber {
         return result
     }
 
-    private fun digit(glyph: Glyph): Int? {
-        val near = DIGITS.map { (digit, cells) -> digit to glyph.cells.indices.sumOf { abs(glyph.cells[it] - cells[it]) } / glyph.cells.size.toDouble() }
+    /** Splits ascending [numbers] wherever one is missing. */
+    private fun pieces(numbers: List<Int>): List<List<Int>> {
+        val result = ArrayList<MutableList<Int>>()
+        for (n in numbers) if (result.lastOrNull()?.last() == n - 1) result.last().add(n) else result.add(mutableListOf(n))
+        return result
+    }
+
+    /** The digit [glyph] looks like, or null if it is like none or like two. */
+    internal fun digit(glyph: Glyph, digits: List<Pair<Int, List<Int>>> = DIGITS): Int? {
+        val near = digits.map { (digit, cells) -> digit to glyph.cells.indices.sumOf { abs(glyph.cells[it] - cells[it]) } / glyph.cells.size.toDouble() }
             .sortedBy { it.second }
         return near[0].first.takeIf { near[0].second <= MAX_DIFFERENCE && near[1].second >= near[0].second + MIN_MARGIN }
     }
@@ -237,10 +249,13 @@ internal object LegendNumber {
     private const val MAX_DIFFERENCE = 1.8
     private const val MIN_MARGIN = 0.8
 
-    private val DIGITS = listOf(
+    private val DIGITS = shapes(
         1 to "59999 57999 05999 05999 05999 05999 04988",
         2 to "17982 77268 51049 00085 00680 48800 79996",
         3 to "79973 12893 18940 05794 00048 31167 69961",
         4 to "00291 01950 08601 78027 77468 56578 00057",
-    ).map { (digit, cells) -> digit to cells.filter { it != ' ' }.map { it.digitToInt() } }
+    )
+
+    internal fun shapes(vararg digits: Pair<Int, String>): List<Pair<Int, List<Int>>> =
+        digits.map { (digit, cells) -> digit to cells.filter { it != ' ' }.map { it.digitToInt() } }
 }

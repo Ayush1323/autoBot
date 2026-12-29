@@ -7,8 +7,10 @@ import java.util.Random
 /**
  * Mutable bitset view of the drawn edges. Ownership is deliberately ignored: the value of the
  * remaining game depends only on which edges are drawn and what each box is worth.
+ *
+ * With [simple], boxes that cost points are played like all others: open boxes are always taken. Only the count is right.
  */
-internal class Position(state: BoardState) {
+internal class Position(state: BoardState, simple: Boolean = false) {
     val geometry: BoardGeometry = state.geometry
     val edgeCount = geometry.edgeCount
     val boxCount = geometry.boxCount
@@ -23,7 +25,7 @@ internal class Position(state: BoardState) {
     val points = IntArray(boxCount) { state.pointsOf(geometry.boxAt(it)) }
 
     /** Some boxes cost points. Then it can be right to leave a box that could be taken. */
-    val mixed = points.any { it < 0 }
+    val mixed = !simple && points.any { it < 0 }
 
     /** Number of drawn sides of each box. */
     val sides = IntArray(boxCount)
@@ -99,8 +101,8 @@ internal class Position(state: BoardState) {
             val e = openEdgeOf(b)
             val other = across(e, b)
             if (other < 0) {
-                if (points[b] >= 0) return e
-            } else if (sides[other] == 3 && points[b] + points[other] >= 0) return e
+                if (!mixed || points[b] >= 0) return e
+            } else if (sides[other] == 3 && (!mixed || points[b] + points[other] >= 0)) return e
         }
         return -1
     }

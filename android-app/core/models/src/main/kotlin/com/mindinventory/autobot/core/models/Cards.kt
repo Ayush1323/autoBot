@@ -11,8 +11,17 @@ enum class PowerCard {
     /** Three lines appear at once and the turn goes on. Only seen in use by opponents; never used by the bot. */
     PHOENIX,
 
-    /** Completes a box that lacks two lines and the turn goes on. Only seen in use by opponents; never used by the bot. */
+    /** Completes a box that lacks two lines and the turn goes on. */
     PENGUIN,
+
+    /** Erases the upright lines of a whole row of boxes. Boxes that lose a line lose their owner. The turn goes on. */
+    ORANGE_BULL,
+
+    /** The same for the level lines of a column. */
+    BLUE_BULL,
+
+    /** Erases one line; both boxes beside it lose their owner. The turn goes on. */
+    ARCHER,
 }
 
 enum class CardState {

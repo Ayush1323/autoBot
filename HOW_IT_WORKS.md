@@ -58,6 +58,7 @@ First the bot tries for a moment to check every ending. If there are too many, o
 | Choose a line, early | Monte Carlo tree search (UCT) | Play many quick games. Good lines get more games. |
 | Choose a line, late | Minimax with alpha-beta pruning, iterative deepening and a transposition table | Check the endings step by step, skip what cannot matter and remember boards already seen. |
 | Play the last groups | Dynamic programming | Solve small sets of groups once and use the answers again. |
+| Choose a line with dice (Las Vegas) | Monte Carlo tree search with random dice; at the end expectimax | Play many quick games with thrown dice. For the last 11 lines, calculate the chance to win for every number that can come. |
 | Use a power card | Simulation | Play the rest of the board quickly in its head. Use the card now if waiting would not bring more. |
 | Know what to do next | State machine | The app is always in one state, such as waiting, thinking or tapping. Only some changes are allowed. |
 
@@ -130,11 +131,11 @@ A wrong tap can lose a match, so waiting is better. Before a tap, all of these m
 5. **Android app:** connect screen capture, tapping, the START button and the stop button.
 6. **Real matches:** play, read the diary, find the mistake, fix it, run all tests, play again.
 
-Version 0.5.9 passed all 244 tests that ran (one is skipped).
+Version 0.8.0 passed all 272 tests that ran (two are measurements and are skipped).
 
 ## Results
 
-The bot won 13 of 16 recorded matches on 25 December 2026, and version 0.5.6 won all 8 of its matches on 28 December. On the same day version 0.5.7 lost both of its matches and versions 0.5.8 and 0.5.9 won one each. All were on one phone. Version 0.5.4 also played on 27 and 28 December, with wins and losses that are not in this table. This is too few to promise a win rate. The bot's score is first (18–17 is in boxes).
+The bot won 13 of 16 recorded matches on 25 December 2026, and version 0.5.6 won all 8 of its matches on 28 December. On the same day version 0.5.7 lost both of its matches and version 0.5.8 won its only match. Version 0.5.9 then played 17 matches in the Mexico arena on 28 and 29 December: 6 won, 8 lost, 3 without a recorded result. Version 0.6.0 lost its only recorded match, the first one in the Las Vegas arena. Version 0.7.0 won its first match there 82–49. The next match, with version 0.7.1, was won 73–65, but a person played the second half by hand. All were on one phone. Version 0.5.4 also played on 27 and 28 December, with wins and losses that are not in this table. This is too few to promise a win rate. The bot's score is first (18–17 is in boxes).
 
 | Version | Won | Lost |
 |---|---|---|
@@ -147,13 +148,17 @@ The bot won 13 of 16 recorded matches on 25 December 2026, and version 0.5.6 won
 | 0.5.6 | 18–17, 64–62, 94–32, 78–48, 82–44, 86–50, 61–60, 84–47 | |
 | 0.5.7 | | 28–99, 52–76 |
 | 0.5.8 | 89–47 | |
-| 0.5.9 | 87–53 | |
+| 0.5.9 | 87–53, and five more wins | eight matches |
+| 0.6.0 | | 22–13, but lost on time (Las Vegas) |
+| 0.7.0 | 82–49 (Las Vegas) | |
+| 0.7.1 | 73–65 (Las Vegas; second half played by hand) | |
 
 ## What it cannot do yet
 
 - It cannot promise a win. A strong player with good power cards can beat it.
-- It has used five power cards in real matches: the soldier, the masked man, the archer, the penguin and the orange bull. It can also use the blue bull, but this is not yet tried in a real match. Other cards are left alone until we know exactly what they do.
-- In the disco arena boxes are worth +4, +3, +2 or −1 points, and in the next arena row number × column number (x1 to x3). The bot reads these points and plays for them. In the x1 to x3 arena it won its first five real matches. In the Mexico arena a box is worth row number + column number, and closing a box with a skull opens other boxes again. Version 0.5.6 won three matches there without knowing these rules. Version 0.5.7 knew them but lost two, against opponents with strong cards, and it did not recognize one of its own cards. Version 0.5.8 fixed that and won its only match there. Version 0.5.9 counts lost points like the game does and won its only match so far. The disco points are not yet proven in a real match.
+- It has used five power cards in real matches: the soldier, the masked man, the archer, the penguin and the orange bull. It can also use the blue bull and, since version 0.8.0, the two foxes. The bot has not yet tried these in a real match. A fox starts at one of your boxes and closes all open boxes below it (black fox) or to the right of it (orange fox). Other cards are left alone until we know exactly what they do.
+- In the disco arena boxes are worth +4, +3, +2 or −1 points, and in the next arena row number × column number (x1 to x3). The bot reads these points and plays for them. In the x1 to x3 arena it won its first five real matches. In the Mexico arena a box is worth row number + column number, and closing a box with a skull opens other boxes again. Version 0.5.6 won three matches there without knowing these rules. Version 0.5.7 knew them but lost two, against opponents with strong cards, and it did not recognize one of its own cards. Version 0.5.8 fixed that and won its only match there. Version 0.5.9 counts lost points like the game does, but won only 6 of 17 matches there: a skull often cut the chain that the bot was taking. Version 0.6.0 plays the skulls out in its practice games. In simulated matches it won 68 of 100 against 0.5.9. The disco points are not yet proven in a real match.
+- In the Las Vegas arena dice decide: odd means only vertical lines, even means only horizontal ones, and a closed box is worth the number on the dice. Version 0.7.0 reads the dice and the numbers in the boxes. The older version could not, and lost its only match there on time while it led 22–13. Version 0.7.0 won its first match there 82–49. In the next match version 0.7.1 stopped at 11–63 because it could not read boxes under a turtle shield; a person played on by hand and won 73–65. Version 0.7.2 can read such boxes. Nobody can plan the dice, so luck decides more there than in other arenas.
 - It does not know when the dragon burns a corner of the board.
 - It does not start matches. A person opens each one.
 - It was only tested on one phone in real matches. Other screen shapes may not work.

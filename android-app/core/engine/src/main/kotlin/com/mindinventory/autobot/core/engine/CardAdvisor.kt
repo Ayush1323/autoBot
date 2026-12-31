@@ -2,10 +2,12 @@ package com.mindinventory.autobot.core.engine
 
 import com.mindinventory.autobot.core.models.BoardState
 import com.mindinventory.autobot.core.models.BoxId
+import com.mindinventory.autobot.core.models.Dice
 import com.mindinventory.autobot.core.models.Edge
 import com.mindinventory.autobot.core.models.PowerCard
 import com.mindinventory.autobot.core.rules.CardRules
 import com.mindinventory.autobot.core.rules.Rules
+import kotlin.math.roundToInt
 
 /**
  * Use [card] on [box], or on [line] beside it. A bull runs through the row or column of [box], but cannot be aimed; nor can the archer.
@@ -37,12 +39,61 @@ class CardAdvisor(
     /** [rest] is the expected net points of the remaining moves for the player to move. */
     fun advise(state: BoardState, ready: Collection<PowerCard>, rest: Int): CardPlay? {
         val lead = state.lead(state.toMove) + rest
-        val scale = pointScale(state)
         val open = state.geometry.boxCount - state.owners.size
+        if (state.roll != null) return adviseWithDice(state, state.roll!!, ready, lead, open)
+        val scale = pointScale(state)
         if (state.lastBoard && open > LATE * state.geometry.boxCount) return null
         // The surest way comes first: a searched gain is only an estimate.
         return advisePlain(state, ready, lead, scale, open) ?: adviseSearched(state, ready, lead, scale, open)
     }
+
+    /**
+     * In the Las Vegas arena the masked man, the penguin, the foxes and the bulls are used; the others have not been seen as own cards there.
+     * The masked man takes a box with its number, penguin and foxes close boxes for the number on the dice, so all three are worth
+     * most with a high number. Each box pays 3.5 on average. In 72 simulated games each against the same engine without cards, both foxes
+     * won 61 and lost 10, an orange bull won 44 and lost 28.
+     */
+    private fun adviseWithDice(state: BoardState, roll: Int, ready: Collection<PowerCard>, lead: Int, open: Int): CardPlay? {
+        if (lead >= SAFE_LEAD * DICE_AVERAGE || Dice.NUMBERS.last * open < state.lead(state.toMove)) return null
+        val late = open <= LAST_BOXES
+        if (PowerCard.MASKED_MAN in ready) {
+            bestSteal(state)?.takeIf { it.gain >= 2 * (if (late) DICE_GOOD else Dice.NUMBERS.last) || (open <= FEW_BOXES && it.gain > 0) }
+                ?.let { return it }
+        }
+        fun judged(of: BoardState, roll: Int): Int {
+            fun score(s: BoardState) = judge.chooseMove(s, SearchBudget(maxMillis = JUDGE_MILLIS)).score
+            val possible = Rules.legalMoves(of).any { it.orientation == Dice.allowed(roll) }
+            // Without a line of the rolled kind the other player goes on, with the other kind.
+            val rest = if (possible) score(of.copy(roll = roll)) else -score(of.copy(roll = 7 - roll, toMove = of.toMove.other()))
+            return of.lead(state.toMove) + rest
+        }
+        /** The boxes closed by a card pay the number on the dice. */
+        fun paid(after: BoardState) = after.copy(values = after.values + (after.owners.keys - state.owners.keys).associateWith { roll })
+        val delivered = if (PowerCard.PENGUIN !in ready || roll < (if (late) DICE_GOOD else Dice.NUMBERS.last)) emptyList()
+        else state.geometry.allBoxes().filter { b -> state.geometry.edgesOf(b).count { it !in state.occupied } == 2 }
+            .map { CardPlay(PowerCard.PENGUIN, it, 0) to paid(CardRules.deliver(state, it)) }
+            // Lines that hand over another box are the usual trouble with the penguin, so the uses that leave the fewest are searched.
+            .sortedBy { (_, after) -> state.geometry.allBoxes().count { b -> state.geometry.edgesOf(b).count { it !in after.occupied } == 1 } }
+        fun won(after: BoardState) = after.lead(state.toMove) - state.lead(state.toMove)
+        val run = foxes(state, ready).map { (play, after) -> play to paid(after) }
+            .filter { (_, after) -> won(after) >= minOf(DICE_RUN, open) }.sortedByDescending { (_, after) -> won(after) }
+        // A bull erases lines but closes no box, so the number on the dice stays.
+        val erased = ready.distinct().filter { it == PowerCard.ORANGE_BULL || it == PowerCard.BLUE_BULL }.flatMap { searched(state, it) }
+            .filter { (_, after) -> won(after) >= GOOD }
+        return (delivered.take(TRIED) + run.take(TRIED) + erased).map { (play, after) ->
+            val expected = if (Rules.isGameOver(after)) after.lead(state.toMove).toDouble()
+            else if (after.owners.size < state.owners.size) judged(after, roll).toDouble()
+            else Dice.NUMBERS.map { judged(after, it) }.average()
+            play.copy(gain = (expected - lead).roundToInt())
+        }.filter { it.gain >= LITTLE }.maxByOrNull { it.gain }
+    }
+
+    /** Every use of the foxes among [ready] with the board after it. */
+    private fun foxes(state: BoardState, ready: Collection<PowerCard>): List<Pair<CardPlay, BoardState>> =
+        ready.distinct().filter { it == PowerCard.BLACK_FOX || it == PowerCard.ORANGE_FOX }.flatMap { card ->
+            state.geometry.allBoxes().filter { CardRules.foxBoxes(state, card, it).isNotEmpty() }
+                .map { CardPlay(card, it, 0) to CardRules.run(state, card, it) }
+        }
 
     private fun adviseSearched(state: BoardState, ready: Collection<PowerCard>, lead: Int, scale: Double, open: Int): CardPlay? {
         val plays = ready.distinct().flatMap { searched(state, it) }
@@ -69,6 +120,8 @@ class CardAdvisor(
                 .map { s -> state.geometry.boxAt(s.boxes.maxBy { p.points[it] }) }
                 .map { box -> CardPlay(card, box, 0) to CardRules.deliver(state, box) }
         }
+        PowerCard.BLACK_FOX, PowerCard.ORANGE_FOX ->
+            foxes(state, listOf(card)).sortedByDescending { (_, after) -> after.lead(state.toMove) }.take(TRIED)
         else -> emptyList()
     }
 
@@ -100,7 +153,7 @@ class CardAdvisor(
         PowerCard.SOLDIER -> bestBlast(state)
         PowerCard.MASKED_MAN -> bestSteal(state)
         PowerCard.ARCHER -> bestShot(state)
-        PowerCard.PHOENIX, PowerCard.PENGUIN, PowerCard.ORANGE_BULL, PowerCard.BLUE_BULL -> null
+        PowerCard.PHOENIX, PowerCard.PENGUIN, PowerCard.ORANGE_BULL, PowerCard.BLUE_BULL, PowerCard.BLACK_FOX, PowerCard.ORANGE_FOX -> null
     }
 
     /** The most each card would gain in a later turn of the player, 0 if none is expected. */
@@ -152,6 +205,17 @@ class CardAdvisor(
         /** Two boxes, one of them with a gift. */
         const val GOOD_SHOT = 8
         const val LAST_BOXES = 12
+
+        /** What a box pays on average with dice, a number that is worth a card near the end, and how few open boxes leave no time to wait. */
+        const val DICE_AVERAGE = 3.5
+        const val DICE_GOOD = 5
+        const val FEW_BOXES = 6
+
+        /**
+         * Points that a fox has to bring with dice, or as many as boxes are open. In simulated games 12, 15 and 18 were equally good
+         * (both foxes won 85 to 88 % of them), 24 worse (75 %).
+         */
+        const val DICE_RUN = 15
 
         /** Enough for a card whose effect is searched, when behind or near the end. */
         const val LITTLE = 3

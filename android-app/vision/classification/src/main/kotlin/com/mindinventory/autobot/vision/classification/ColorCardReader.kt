@@ -157,6 +157,15 @@ class ColorCardReader : CardReader {
                 "778FA4 9C9BA0 9EBDC9 7F95AA 6C96A4 72879E 71879D 719CAA 9BB1C2 94565E " +
                     "955860 9DB3C1 89A1AB B3C1C2 B1BFC0 7E99A8 A0B5C3 E0D4B4 E0D4B4 9BB0C0",
             ),
+            // Over 530 pictures of three matches these two differed by up to 10 from the card itself and by at least 20 from everything else.
+            PowerCard.BLACK_FOX to grid(
+                "454257 4D4C62 54536A 434257 807E8C 363343 434055 63616B 977AA9 827D8F " +
+                    "726E80 7F728E 8F7299 8E7D97 8A7992 695B73 85645D 604940 916A64 805458",
+            ),
+            PowerCard.ORANGE_FOX to grid(
+                "E09556 E89F59 F6B36C E6954C DFB289 B37D4B DC9E61 C99A72 8E7E97 B39B86 " +
+                    "BE9F83 BC9B90 487F9F 7C939B 788D97 84827C 917660 C3824B 6F6C65 5C5C5E",
+            ),
         )
     }
 }

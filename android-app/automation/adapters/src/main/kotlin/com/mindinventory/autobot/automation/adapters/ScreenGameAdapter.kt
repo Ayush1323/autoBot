@@ -9,6 +9,7 @@ import com.mindinventory.autobot.core.models.BoardObservation
 import com.mindinventory.autobot.core.models.BoxId
 import com.mindinventory.autobot.core.models.CardReader
 import com.mindinventory.autobot.core.models.CardTable
+import com.mindinventory.autobot.core.models.Dice
 import com.mindinventory.autobot.core.models.Edge
 import com.mindinventory.autobot.core.models.Orientation
 import com.mindinventory.autobot.core.models.PixelPoint
@@ -174,6 +175,7 @@ class ScreenGameAdapter(
         val board = seen.board?.takeIf { it.confidence >= minConfidence }
             ?: return ExecuteResult.Rejected("Board not read confidently")
         if (move !in board.geometry || move in board.occupied) return ExecuteResult.Rejected("Move is not legal")
+        if (board.dice && move.orientation != board.roll?.let(Dice::allowed)) return ExecuteResult.Rejected("The dice do not allow the line")
 
         val a = board.dots[move.row][move.col]
         val b = if (move.orientation == Orientation.HORIZONTAL) board.dots[move.row][move.col + 1]
@@ -185,7 +187,7 @@ class ScreenGameAdapter(
         val horizontal = move.orientation == Orientation.HORIZONTAL
         val halfWidth = length * if (horizontal) ALONG else ACROSS
         val halfHeight = length * if (horizontal) ACROSS else ALONG
-        if (changed(analyzed!!, fresh, (a.x + b.x) / 2, (a.y + b.y) / 2, halfWidth, halfHeight)) {
+        if (changed(analyzed!!, fresh, (a.x + b.x) / 2, (a.y + b.y) / 2, halfWidth, halfHeight, board.dice)) {
             return ExecuteResult.Rejected("The screen changed around the target")
         }
         // The app in front, or whether to go on, can change while the frame was being analyzed.
@@ -197,7 +199,10 @@ class ScreenGameAdapter(
         return if (sent) ExecuteResult.Sent else ExecuteResult.Rejected("The system did not accept the gesture")
     }
 
-    private fun changed(before: ArgbImage, after: ArgbImage, x: Float, y: Float, rx: Float, ry: Float): Boolean {
+    /** With [glows], more or less gold over the same picture is no change: the lines that the dice allow pulse. */
+    private fun changed(
+        before: ArgbImage, after: ArgbImage, x: Float, y: Float, rx: Float, ry: Float, glows: Boolean,
+    ): Boolean {
         if (before.width != after.width || before.height != after.height) return true
         var total = 0
         var different = 0
@@ -208,10 +213,26 @@ class ScreenGameAdapter(
                 val delta = abs((p shr 16 and 255) - (q shr 16 and 255)) +
                     abs((p shr 8 and 255) - (q shr 8 and 255)) + abs((p and 255) - (q and 255))
                 total++
-                if (delta > 48) different++
+                if (delta > SAME_COLOR && !(glows && differsByGold(p, q))) different++
             }
         }
         return total == 0 || different > total / 10
+    }
+
+    private fun differsByGold(p: Int, q: Int): Boolean {
+        var along = 0.0
+        var whole = 0.0
+        for (shift in CHANNELS) {
+            val toGold = (GOLD shr shift and 255) - (p shr shift and 255)
+            along += toGold * ((q shr shift and 255) - (p shr shift and 255))
+            whole += toGold * toGold
+        }
+        if (whole < 1.0) return true
+        val share = (along / whole).coerceIn(-MOST_GOLD, MOST_GOLD)
+        return CHANNELS.sumOf { shift ->
+            val start = p shr shift and 255
+            abs((q shr shift and 255) - start - share * ((GOLD shr shift and 255) - start))
+        } <= SAME_COLOR
     }
 
     private companion object {
@@ -226,6 +247,12 @@ class ScreenGameAdapter(
         const val LOOKS_BETWEEN_BOX_TAPS = 4
         const val SAMPLES = 48
         const val SAME_PLACE = 0.7
+        const val SAME_COLOR = 48
+
+        /** The glow of the lines that the dice allow, and how much of it was seen at most. */
+        const val GOLD = 0xCEA50F
+        const val MOST_GOLD = 0.6
+        val CHANNELS = intArrayOf(16, 8, 0)
         const val ALONG = 0.3f
         const val ACROSS = 0.15f
     }

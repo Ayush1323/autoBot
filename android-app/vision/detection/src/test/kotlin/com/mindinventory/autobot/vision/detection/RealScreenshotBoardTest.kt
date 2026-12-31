@@ -163,6 +163,76 @@ class RealScreenshotBoardTest {
         assertEquals(11, board.owners.values.count { it == Player.ME })
     }
 
+    /**
+     * The Las Vegas arena. The allowed lines glow, which must not count as drawn, and the newest line may be in its darkest phase.
+     * The numbers in the closed boxes have to add up to the score that the game shows in the same picture.
+     */
+    @Test fun diceAndNumbersOfBoxesAreRead() {
+        fun check(name: String, roll: Int, lines: Int, mine: Int, theirs: Int) {
+            val board = read("../phone/$name.jpg")
+            println("$name dice=${board.roll} lines=${board.occupied.size} confidence=${board.confidence}")
+            assertTrue("$name ${board.confidence}", board.confidence >= 0.85)
+            assertTrue(name, board.dice)
+            assertEquals(name, roll, board.roll)
+            assertEquals(name, lines, board.occupied.size)
+            fun of(player: Player) = board.owners.filterValues { it == player }.keys.sumOf { board.values.getValue(it) }
+            assertEquals(name, mine to theirs, of(Player.ME) to of(Player.OPPONENT))
+        }
+        check("dice-6", 6, 20, 0, 0)
+        check("dice-2-blink", 2, 22, 0, 0)
+        check("dice-1", 1, 24, 0, 0)
+        check("dice-3", 3, 32, 0, 4)
+        check("dice-1-late", 1, 39, 17, 4)
+        check("dice-4", 4, 46, 14, 13)
+        check("dice-5", 5, 48, 22, 13)
+        // On 2026-12-29 the bot stopped here and lost two hearts: the turtle had tinted 14 boxes.
+        check("dice-shields", 2, 62, 11, 63)
+        assertEquals(14, read("../phone/dice-shields.jpg").shielded.size)
+    }
+
+    /** Lightning that runs over shielded boxes hides their numbers for a moment. */
+    @Test fun numbersUnderLightningAreRemembered() {
+        val detector = LatticeBoardDetector(DetectorProfile.THREE_HUNDRED_MIND)
+        val (calm, lightning) = listOf("dice-shields", "dice-lightning").map { name ->
+            val i = ImageIO.read(File("../classification/src/test/resources/phone/$name.jpg"))
+            detector.detect(ArgbImage(i.width, i.height, i.getRGB(0, 0, i.width, i.height, null, 0, i.width)))!!
+        }
+        assertTrue("${lightning.confidence}", lightning.confidence >= 0.85)
+        assertEquals(calm.values, lightning.values)
+        assertEquals(calm.owners, lightning.owners)
+    }
+
+    /** No line can be drawn at a closed box. So one that cannot be read, for whatever reason, holds up the bot only for a moment. */
+    @Test fun aClosedBoxThatStaysUnclearDoesNotStopTheBot() {
+        val i = ImageIO.read(File("../classification/src/test/resources/phone/dice-5.jpg"))
+        val clear = ArgbImage(i.width, i.height, i.getRGB(0, 0, i.width, i.height, null, 0, i.width))
+        val hidden = LatticeBoardDetector(DetectorProfile.THREE_HUNDRED_MIND).detect(clear)!!.owners.keys.first()
+        val dots = LatticeBoardDetector(DetectorProfile.THREE_HUNDRED_MIND).detect(clear)!!.dots
+        val a = dots[hidden.row][hidden.col]
+        i.createGraphics().apply { color = Color.ORANGE }.fillRect(a.x.toInt() + 30, a.y.toInt() + 30, 90, 90)
+        val covered = ArgbImage(i.width, i.height, i.getRGB(0, 0, i.width, i.height, null, 0, i.width))
+        for (seenBefore in listOf(false, true)) {
+            val detector = LatticeBoardDetector(DetectorProfile.THREE_HUNDRED_MIND)
+            val before = if (seenBefore) detector.detect(clear)!! else null
+            assertTrue(detector.detect(covered)!!.confidence < 0.85)
+            val later = (1..8).map { detector.detect(covered)!! }.last()
+            assertTrue("${later.confidence}", later.confidence >= 0.85)
+            assertEquals(48, later.occupied.size)
+            assertEquals(before?.values?.get(hidden), later.values[hidden])
+            assertEquals(before?.owners?.get(hidden), later.owners[hidden])
+        }
+    }
+
+    @Test fun noDiceWhenPictureAndNumberDisagreeOrTheBoardIsCovered() {
+        // Over the picture of the allowed line.
+        val board = read("../phone/dice-3.jpg", covered = Rectangle(100, 2260, 115, 125))
+        assertTrue(board.dice)
+        assertEquals(null, board.roll)
+        val info = read("../phone/dice-info.jpg")
+        assertTrue("${info.confidence}", info.confidence < 0.85)
+        assertTrue(!read("../phone/purple-your-turn.png").dice)
+    }
+
     @Test fun boardsWithoutALegendHaveNoPoints() {
         for (name in listOf("your-turn-black.png", "christmas-your-turn.png", "jungle-5x5.png", "gifts-soldier-ready.jpg", "beetles.jpg")) {
             assertEquals(name, emptyMap<BoxId, Int>(), read("../phone/$name").values)

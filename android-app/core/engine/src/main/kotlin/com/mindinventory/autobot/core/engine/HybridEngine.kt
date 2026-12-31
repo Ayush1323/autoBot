@@ -17,8 +17,8 @@ import kotlin.random.Random
  * playing the safe moves out many times estimates it much better than a static rule.
  *
  * With several [threads], one tries to solve the position while the others grow the same tree. Known are
- * lines, boxes and their points, skulls by what they are worth on average, and the opponent's phoenix and penguin cards:
- * other elements are not modelled.
+ * lines, boxes and their points, skulls, and the opponent's phoenix and penguin cards: other elements are not modelled.
+ * Skulls count what they are worth on average while safe moves are left. Then they are played out by [SkullSearch].
  */
 class HybridEngine @JvmOverloads constructor(
     private val random: Random = Random.Default,
@@ -29,19 +29,52 @@ class HybridEngine @JvmOverloads constructor(
         Executors.newCachedThreadPool { work -> Thread(work, "autobot-search").apply { isDaemon = true } }
     }
 
-    override fun chooseMove(state: BoardState, budget: SearchBudget): MoveDecision =
-        choose(SkullRules.priced(state), budget)
+    private val dice by lazy { DiceEngine(random, threads) { pool } }
 
-    private fun choose(state: BoardState, budget: SearchBudget): MoveDecision {
+    override fun chooseMove(state: BoardState, budget: SearchBudget): MoveDecision =
+        when {
+            state.roll != null -> dice.chooseMove(state, budget)
+            state.skulls.isEmpty() -> choose(state, budget)
+            // Playing the skulls out sooner, from five safe moves on, was weaker (62-58 instead of 75-45 in duels).
+            safeMoves(state) > 0 -> choose(SkullRules.priced(state), budget, skulls = true)
+            else -> amongSkulls(state, budget)
+        }
+
+    /** While skulls are left, no solver can tell how a chain goes on, so everything is played out. */
+    private fun amongSkulls(state: BoardState, budget: SearchBudget): MoveDecision {
+        val start = System.nanoTime()
+        val opens = if (state.toMove == Player.ME) -state.opponentOpens else state.opponentOpens
+        val tree = SkullTree(state, threads > 1, opens)
+        fun grow() = SkullSearch(state, tree, Random(random.nextLong()))
+        val own = grow()
+        // A single sensible move needs no thought, only an idea of what the rest is worth.
+        val millis = if (own.choices().size == 1) budget.maxMillis / 10 else budget.maxMillis
+        val end = start + maxOf(1, millis) * 1_000_000
+        val growing = List(threads - 1) { grow() }.map { pool.submit { it.run(end) } }
+        own.run(end)
+        growing.forEach { it.get() }
+        val root = tree.root.children!!
+        val i = root.moves.indices.maxBy { root.chosen[it] }
+        return MoveDecision(
+            move = state.geometry.edgeAt(root.moves[i]),
+            score = (root.net[i].toDouble() / maxOf(1, root.chosen[i]) - tree.start.lead).roundToInt(),
+            exact = false,
+            depthReached = 0,
+            nodes = tree.root.visits.toLong(),
+            elapsedMillis = 0,
+        ).since(start)
+    }
+
+    private fun choose(state: BoardState, budget: SearchBudget, skulls: Boolean = false): MoveDecision {
         val start = System.nanoTime()
         val end = start + budget.maxMillis * 1_000_000
-        if (state.opponentOpens > 0) againstCards(state, budget, start, end)?.let { return it }
+        if (state.opponentOpens > 0) againstCards(state, budget, start, end, skulls)?.let { return it }
         val quick = budget.copy(maxMillis = budget.maxMillis * (if (threads > 1) 10 else 35) / 100)
         val solved = minimax.chooseMove(state, quick)
         val p = Position(state)
         if (solved.exact || p.captureMoves()?.size == 1 || (!p.mixed && !hasSafeMove(p))) return solved.since(start)
 
-        val tree = SearchTree(state.lead(state.toMove), state.lastBoard, threads > 1)
+        val tree = SearchTree(state.lead(state.toMove), state.lastBoard, threads > 1, skulls = skulls)
         val simple = playsSimply(p)
         fun grow() = TreeSearch(Position(state, simple), tree, Random(random.nextLong()))
         if (threads <= 1) {
@@ -56,13 +89,13 @@ class HybridEngine @JvmOverloads constructor(
     }
 
     /** The solver knows nothing of cards, so its answer counts only if the search has no choice to make. */
-    private fun againstCards(state: BoardState, budget: SearchBudget, start: Long, end: Long): MoveDecision? {
+    private fun againstCards(state: BoardState, budget: SearchBudget, start: Long, end: Long, skulls: Boolean): MoveDecision? {
         val p = Position(state)
         val captures = p.captureMoves()
         if (if (captures != null) captures.size == 1 else !p.mixed && !hasSafeMove(p)) return null
         val solved = MinimaxEngine().chooseMove(state, budget.copy(maxMillis = budget.maxMillis / 20))
         val opens = if (state.toMove == Player.ME) -state.opponentOpens else state.opponentOpens
-        val tree = SearchTree(state.lead(state.toMove), state.lastBoard, threads > 1, opens)
+        val tree = SearchTree(state.lead(state.toMove), state.lastBoard, threads > 1, opens, skulls)
         val simple = playsSimply(p)
         fun grow() = TreeSearch(Position(state, simple), tree, Random(random.nextLong()))
         val growing = List(threads - 1) { grow() }.map { pool.submit { it.run(end) } }
@@ -122,7 +155,7 @@ private class Children(val moves: IntArray) {
 }
 
 /** Grown together by all threads. The same lines drawn in another order lead to the same [Node]. */
-private class SearchTree(val lead: Int, val lastBoard: Boolean, concurrent: Boolean, val opens: Int = 0) {
+private class SearchTree(val lead: Int, val lastBoard: Boolean, concurrent: Boolean, val opens: Int = 0, val skulls: Boolean = false) {
     val root = Node()
 
     @Volatile var stop = false
@@ -189,7 +222,7 @@ private class TreeSearch(private val p: Position, private val tree: SearchTree, 
             opponentChose[depth] = chosenByOpponent
         }
         net += if (rootToMove) playout.run(random, tree.opens) else -playout.run(random, -tree.opens)
-        val reward = if (tree.lastBoard) {
+        val reward = if (tree.skulls) SkullSearch.reward(net) else if (tree.lastBoard) {
             0.75 * (if (net > 0) 1.0 else if (net < 0) 0.0 else 0.5) + 0.25 * (0.5 + 0.5 * tanh(net / clearLead))
         } else {
             0.5 + 0.5 * tanh((net - tree.lead) / clearLead)

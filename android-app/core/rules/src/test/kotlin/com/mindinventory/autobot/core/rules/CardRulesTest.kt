@@ -151,6 +151,47 @@ class CardRulesTest {
         assertEquals(4, after.occupied.size)
     }
 
+    /** 2026-12-29 at 19:11 in the Las Vegas arena: first the orange fox from box (4,2), 50 to 58, then the black one from (4,4), to 70. */
+    @Test fun foxesDoWhatWasRecorded() {
+        val mine = listOf(1 to 0, 1 to 4, 2 to 0, 2 to 1, 3 to 0, 3 to 1, 4 to 1, 4 to 2, 5 to 0, 5 to 1, 5 to 2, 6 to 1, 6 to 2, 6 to 3)
+        val theirs = (0..4).map { 0 to it } + (1..3).map { 1 to it } + (2..4).map { 2 to it } + listOf(3 to 2, 3 to 3, 4 to 0, 6 to 0)
+        val open = board(
+            "1111111111111111111111110111011111011110111111111111111111111110111101111101111111",
+            boxes(Player.ME, *mine.toTypedArray()) + boxes(Player.OPPONENT, *theirs.toTypedArray()), Player.ME,
+        )
+        fun starts(card: PowerCard, state: BoardState) = geometry.allBoxes().filter { CardRules.foxBoxes(state, card, it).isNotEmpty() }
+        // "No valid box to use this power-up": it does not run up, though the box above (6,3) is open.
+        assertEquals(emptyList<BoxId>(), starts(PowerCard.BLACK_FOX, open))
+        // The three boxes that the game lit up under "Pick a box".
+        assertEquals(listOf(BoxId(4, 2), BoxId(5, 2), BoxId(6, 3)), starts(PowerCard.ORANGE_FOX, open))
+
+        val first = CardRules.run(open, PowerCard.ORANGE_FOX, BoxId(4, 2))
+        assertEquals(board("1111111111111111111111111111111111011110111111111111111111111110111111111101111111", first.owners, Player.ME), first)
+        assertEquals(boxes(Player.ME, 4 to 3, 4 to 4), first.owners - open.owners.keys)
+
+        assertEquals(listOf(BoxId(5, 4), BoxId(6, 4)), CardRules.foxBoxes(first, PowerCard.BLACK_FOX, BoxId(4, 4)))
+        val second = CardRules.run(first, PowerCard.BLACK_FOX, BoxId(4, 4))
+        assertEquals(board("1111111111111111111111111111111111111111111111111111111111111110111111111111111111", second.owners, Player.ME), second)
+        assertEquals("(5,3) was completed beside the way", boxes(Player.ME, 5 to 3, 5 to 4, 6 to 4), second.owners - first.owners.keys)
+    }
+
+    /** 2026-12-29 at 18:48:28: the opponent's black fox started at (0,2) and closed a box behind three of its own too, 24 to 27. */
+    @Test fun aFoxRunsPastBoxesOfItsPlayer() {
+        val state = board(
+            "1011111111010001111111110111111111010110001111011110011010111110111110111110110001",
+            boxes(Player.OPPONENT, 0 to 2, 3 to 2, 4 to 2, 5 to 2, 5 to 3) + boxes(
+                Player.ME, 0 to 3, 0 to 4, 1 to 1, 2 to 1, 3 to 0, 3 to 1, 3 to 3, 4 to 0, 4 to 1, 4 to 3, 5 to 0, 5 to 1, 6 to 0,
+            ),
+            Player.OPPONENT,
+        )
+        val after = CardRules.run(state, PowerCard.BLACK_FOX, BoxId(0, 2))
+        assertEquals(boxes(Player.OPPONENT, 1 to 2, 2 to 2, 6 to 2), after.owners - state.owners.keys)
+        assertEquals(board("1011111111011001111111110111111111010110001111011110011110111110111110111110111101", after.owners, Player.OPPONENT), after)
+        assertEquals("not counted behind a box of the other player", listOf(BoxId(1, 2), BoxId(2, 2)),
+            CardRules.foxBoxes(state.copy(owners = state.owners + (BoxId(4, 2) to Player.ME)), PowerCard.BLACK_FOX, BoxId(0, 2)))
+        assertEquals(emptyList<BoxId>(), CardRules.foxBoxes(state.copy(shielded = setOf(BoxId(0, 2))), PowerCard.BLACK_FOX, BoxId(0, 2)))
+    }
+
     @Test fun maskedManTurnsOneBox() {
         val after = CardRules.steal(before, BoxId(6, 0))
         assertEquals(Player.OPPONENT, after.owners[BoxId(6, 0)])

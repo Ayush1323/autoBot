@@ -102,6 +102,15 @@ class ColorCardReaderTest {
         assertEquals(PowerCard.ARCHER, read(picture("purple-your-turn", "png")).own[0].card)
     }
 
+    /** The match of 2026-12-29 at 19:11, where both foxes were used by hand. */
+    @Test fun bothFoxesAreRecognizedUntilTheyAreUsed() {
+        val before = read(picture("dice-foxes"))
+        assertEquals(listOf(null, PowerCard.BLACK_FOX, PowerCard.ORANGE_FOX), before.own.map { it.card })
+        assertEquals(List(4) { CardState.USED }, (before.own.take(1) + before.opponent).map { it.state })
+        assertEquals(listOf(null, PowerCard.BLACK_FOX, null), read(picture("dice-fox-after")).own.map { it.card })
+        assertEquals(List(3) { CardState.USED }, read(picture("dice-foxes-used")).own.map { it.state })
+    }
+
     /** A card rises when it becomes ready, and can be captured on its way up. */
     @Test fun raisedCardsAreRecognized() {
         for ((name, card) in listOf("gifts-soldier-ready" to PowerCard.SOLDIER, "mask-ready" to PowerCard.MASKED_MAN)) {

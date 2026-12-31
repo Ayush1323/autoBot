@@ -10,8 +10,8 @@ android {
         applicationId = "com.mindinventory.autobot"
         minSdk = 29
         targetSdk = 36
-        versionCode = 15
-        versionName = "0.5.9"
+        versionCode = 20
+        versionName = "0.8.0"
     }
     buildTypes {
         // Not debuggable, so Android optimizes the screen reading. Signed with the debug key for sideloading.

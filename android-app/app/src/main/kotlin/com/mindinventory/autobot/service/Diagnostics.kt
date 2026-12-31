@@ -33,6 +33,8 @@ class Diagnostics(context: Context) : AutoCloseable {
     @Volatile private var lastCardPicture = 0L
     @Volatile private var cardPicturesUntil = 0L
     @Volatile private var lastBoard: Set<Edge> = emptySet()
+    @Volatile private var lastRoll: Int? = null
+    @Volatile private var lastDice = false
 
     fun note(message: String) {
         val line = SimpleDateFormat("MM-dd HH:mm:ss.SSS", Locale.US).format(Date()) + " " + message + "\n"
@@ -47,13 +49,20 @@ class Diagnostics(context: Context) : AutoCloseable {
         override fun detect(image: ArgbImage): BoardObservation? {
             val board = detector.detect(image)
             if (board == null || board.confidence < minConfidence) {
-                keep(image, board)
-            } else if (board.occupied != lastBoard) {
+                // In the Las Vegas arena the board is always too dark to read in the other player's turn.
+                if (board != null || !lastDice) keep(image, board)
+            } else if (board.occupied != lastBoard || (board.roll != null && board.roll != lastRoll)) {
                 // Enough to replay the match and judge the moves afterwards.
                 lastBoard = board.occupied
+                lastRoll = board.roll
+                lastDice = board.dice
                 val lines = String(CharArray(board.geometry.edgeCount) { if (board.geometry.edgeAt(it) in board.occupied) '1' else '0' })
                 val mine = board.owners.values.count { it == Player.ME }
-                note("Board $lines boxes $mine-${board.owners.size - mine}")
+                val dice = if (!board.dice) "" else {
+                    fun points(of: Player) = board.owners.filterValues { it == of }.keys.sumOf { board.values[it] ?: 0 }
+                    " points ${points(Player.ME)}-${points(Player.OPPONENT)} dice ${board.roll}"
+                }
+                note("Board $lines boxes $mine-${board.owners.size - mine}$dice")
             }
             return board
         }

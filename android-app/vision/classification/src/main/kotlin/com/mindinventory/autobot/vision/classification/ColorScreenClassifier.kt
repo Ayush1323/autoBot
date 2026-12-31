@@ -17,8 +17,11 @@ class ColorScreenClassifier : ScreenClassifier {
 
     override fun classify(image: ArgbImage): ScreenClassification {
         if (hasScoreBox(image)) {
-            // The banner is also the turn timer and drains from the right, so only its left end is read.
-            val pink = solidRows(image, 0.22f, 0.27f, 0.35f, 0.385f, ::isPink)
+            // The banner is also the turn timer. The player's drains from the right, so only its left end is read. The opponent's drains
+            // from the left in the Las Vegas arena.
+            val pink = maxOf(
+                solidRows(image, 0.22f, 0.27f, 0.35f, 0.385f, ::isPink), solidRows(image, 0.22f, 0.27f, 0.63f, 0.66f, ::isPink),
+            )
             val green = solidRows(image, 0.22f, 0.27f, 0.336f, 0.344f, ::isGreen)
             return when {
                 green >= BANNER_ROWS && pink < BANNER_ROWS / 4 -> sure(ScreenState.PLAYER_TURN)

@@ -44,6 +44,29 @@ object CardRules {
     }
 
     /**
+     * The open boxes that a fox closes when it starts from [box]: below it (black) or to the right of it (orange), up to the edge of the
+     * board, also behind closed boxes of the player. Empty if it cannot start there: the game offers only closed boxes of the player whose
+     * next box is open. Whether a fox closes boxes behind one of the other player was not seen, so those are not counted.
+     */
+    fun foxBoxes(state: BoardState, card: PowerCard, box: BoxId): List<BoxId> {
+        val way = when (card) {
+            PowerCard.BLACK_FOX -> (box.row + 1 until state.geometry.boxRows).map { BoxId(it, box.col) }
+            PowerCard.ORANGE_FOX -> (box.col + 1 until state.geometry.boxCols).map { BoxId(box.row, it) }
+            else -> throw IllegalArgumentException("$card is not a fox")
+        }
+        if (state.owners[box] != state.toMove || box in state.shielded || way.isEmpty() || way.first() in state.owners) return emptyList()
+        return way.takeWhile { state.owners[it] != state.toMove.other() }.filter { it !in state.owners }
+    }
+
+    /** The board after [state]'s player used a fox from [box]. Its lines can complete boxes beside its way too. */
+    fun run(state: BoardState, card: PowerCard, box: BoxId): BoardState {
+        val closed = foxBoxes(state, card, box)
+        require(closed.isNotEmpty()) { "A fox cannot start from $box" }
+        return closed.flatMap(state.geometry::edgesOf).distinct().filter { it !in state.occupied }
+            .fold(state) { s, e -> Rules.apply(s, e).state.copy(toMove = state.toMove) }
+    }
+
+    /**
      * The line that the game erases for the archer: beside it the other player has the most points without a shield. So it was in
      * the four recorded uses in Mexico whose points are known, three times not the line that was tapped.
      */

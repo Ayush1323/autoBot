@@ -31,6 +31,10 @@ data class BoardObservation(
     val values: Map<BoxId, Int> = emptyMap(),
     /** Boxes tinted by the turtle's shield. They are in [owners] too. */
     val shielded: Set<BoxId> = emptySet(),
+    /** Whether dice decide which lines may be drawn; see [Dice]. */
+    val dice: Boolean = false,
+    /** What the player has rolled, or null while that is not certain. */
+    val roll: Int? = null,
 )
 
 interface ScreenClassifier {

@@ -55,6 +55,28 @@ class CardTest {
         h.end()
     }
 
+    /** The black fox closes the column below a box of the top row; seen by the boxes, before the card turns grey. */
+    @Test fun aFoxIsUsedAndItsEffectSeen() = runTest {
+        val h = Harness(this, config)
+        val mine = board.allBoxes().filter { it.row == 0 }.associateWith { Player.ME }
+        val theirs = board.allBoxes().filter { it.row > 0 && it.col < 2 }.associateWith { Player.OPPONENT }
+        val drawn = (mine + theirs).keys.flatMap(board::edgesOf).toSet()
+        h.adapter.current = turn(drawn, mine + theirs, table(CardState.READY, PowerCard.BLACK_FOX))
+        h.adapter.onCard = {
+            val after = CardRules.run(BoardState(board, drawn, mine + theirs), PowerCard.BLACK_FOX, h.adapter.cardsPlayed.last().second)
+            h.adapter.current = turn(after.occupied, after.owners, table(CardState.OTHER, null))
+            ExecuteResult.Sent
+        }
+        h.registerMoves()
+        h.start()
+        h.advance(6_000)
+        assertEquals(listOf(PowerCard.BLACK_FOX), h.adapter.cardsPlayed.map { it.first })
+        assertEquals(0, h.adapter.cardsPlayed.single().second.row)
+        assertEquals(1, h.status.cardsUsed)
+        assertEquals(0, h.status.errors)
+        h.end()
+    }
+
     @Test fun aCardWithoutEffectIsGivenUp() = runTest {
         val h = Harness(this, config)
         h.adapter.current = turn(lines, owners, ready)

@@ -49,6 +49,16 @@ internal class Position(state: BoardState, simple: Boolean = false) {
         for (edge in state.occupied) if (edge in geometry) draw(geometry.indexOf(edge))
     }
 
+    /** Takes over the lines and points of [other], a position on the same board. */
+    fun copyFrom(other: Position) {
+        System.arraycopy(other.bits, 0, bits, 0, words)
+        System.arraycopy(other.points, 0, points, 0, boxCount)
+        System.arraycopy(other.sides, 0, sides, 0, boxCount)
+        System.arraycopy(other.sideCounts, 0, sideCounts, 0, sideCounts.size)
+        remaining = other.remaining
+        hash = other.hash
+    }
+
     fun isDrawn(e: Int): Boolean = bits[e shr 6] and (1L shl e) != 0L
 
     fun boxesOf(e: Int): IntArray = edgeBoxes[e]

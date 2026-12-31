@@ -28,6 +28,7 @@ import kotlin.math.roundToInt
  *
  * With [DetectorProfile.boxLegend], boxes with a picture get the points that the [BoxLegend] on the screen shows.
  * With [DetectorProfile.multipliers], boxes get the points that the [Multipliers] of their column and row give, and skulls are found.
+ * With [DetectorProfile.dice], the [DiceBar] below the board is read, and closed boxes get the number they show.
  * Of the special elements only gifts are identified, when [DetectorProfile.giftBoxes] is set. Others
  * (hearts, spiders, beetles) are NOT: an empty [BoardObservation.specials] does not mean the board has none.
  *
@@ -45,6 +46,10 @@ class LatticeBoardDetector(private val profile: DetectorProfile = DetectorProfil
     private var background: List<Int> = profile.backgroundColors
     private var boxColors: List<Int> = emptyList()
 
+    /** With dice: the owner and number that each closed box showed last, and for how many pictures in a row it could not be read. */
+    private val shown = HashMap<BoxId, DiceBox>()
+    private val unread = HashMap<BoxId, Int>()
+
     override fun detect(image: ArgbImage): BoardObservation? {
         val lattice = known?.takeIf { knownSize == image.width to image.height && stillThere(image, it) }
             ?: findLattice(image)?.also {
@@ -61,12 +66,21 @@ class LatticeBoardDetector(private val profile: DetectorProfile = DetectorProfil
 
         if (profile.adaptToTheme) learnTheme(image, dots, pitchX, pitchY)
 
+        val bar = if (profile.dice) DiceBar.find(image) else null
         var ambiguities = 0
         val occupied = HashSet<Edge>()
         for (edge in geometry.allEdges()) {
             val a = dots[edge.row][edge.col]
             val b = if (edge.orientation == Orientation.HORIZONTAL) dots[edge.row][edge.col + 1]
             else dots[edge.row + 1][edge.col]
+            if (bar != null) {
+                if (isStriped(image, a, b)) {
+                    occupied.add(edge)
+                    continue
+                }
+                // The lines that the dice allow glow, which has the shape of a line.
+                if (isGlow(image, a, b)) continue
+            }
             val reading = if (profile.adaptToTheme) readEdgeInTheme(image, a, b, dotRadius) else readEdge(image, a, b, dotRadius)
             when (reading) {
                 EdgeReading.DRAWN -> occupied.add(edge)
@@ -96,6 +110,14 @@ class LatticeBoardDetector(private val profile: DetectorProfile = DetectorProfil
                 content.points?.let { values[box] = it }
                 // A box can be closed before its color appears, but it is never colored with a side missing.
                 if (content.owner != null) if (enclosed) owners[box] = content.owner else ambiguities++
+                continue
+            }
+            if (bar != null) {
+                val content = readNumber(image, box, dots[box.row][box.col], dots[box.row + 1][box.col + 1], enclosed)
+                if (content == null) ambiguities++
+                content?.owner?.let { owners[box] = it }
+                content?.points?.let { values[box] = it }
+                if (content?.shielded == true) shielded.add(box)
                 continue
             }
             multipliers?.pointsOf(box.row, box.col)?.let { values[box] = it }
@@ -135,7 +157,11 @@ class LatticeBoardDetector(private val profile: DetectorProfile = DetectorProfil
         if ((wrongRows || wrongCols) && !square) confidence = min(confidence, 0.2)
 
         if (confidence >= REMEMBER_CONFIDENCE) lastDrawn = occupied
-        return BoardObservation(geometry, occupied, owners, specials, dots, confidence.coerceIn(0.0, 1.0), values, shielded)
+        val free = if (bar == null) emptySet() else geometry.allEdges().filter { it !in occupied }.map { it.orientation }.toSet()
+        return BoardObservation(
+            geometry, occupied, owners, specials, dots, confidence.coerceIn(0.0, 1.0), values, shielded,
+            dice = bar != null, roll = bar?.roll(free),
+        )
     }
 
     private fun isExpected(lattice: Lattice) = profile.expectedDotRows != 0 && profile.expectedDotCols != 0 &&
@@ -373,6 +399,68 @@ class LatticeBoardDetector(private val profile: DetectorProfile = DetectorProfil
         }
     }
 
+    /**
+     * What a box shows where dice decide, or null while that is not clear, such as during the animation of closing it. No line can be
+     * drawn at a closed box, so one that stays unclear does not hold up the match: it counts as what it showed last, or as unknown.
+     */
+    private fun readNumber(image: ArgbImage, box: BoxId, topLeft: PixelPoint, bottomRight: PixelPoint, enclosed: Boolean): DiceBox? {
+        val content = DiceBox.read(image, topLeft, bottomRight)
+        if (!enclosed) {
+            shown.remove(box)
+            unread.remove(box)
+            return content.takeIf { it.owner == null }
+        }
+        if (content.owner != null && content.points != null) {
+            unread.remove(box)
+            shown[box] = content
+            return content
+        }
+        val before = shown[box]
+        if (content.owner != null && before?.points != null) return DiceBox(content.owner, before.points, content.shielded)
+        return (before ?: content).takeIf { unread.merge(box, 1, Int::plus)!! > PATIENCE }
+    }
+
+    /** The colors along an edge, beside the dashes in its middle, for each side: at [offset] edge lengths from the center line. */
+    private fun beside(image: ArgbImage, a: PixelPoint, b: PixelPoint, offset: Float): IntArray? {
+        val horizontal = abs(b.x - a.x) > abs(b.y - a.y)
+        val length = if (horizontal) b.x - a.x else b.y - a.y
+        return IntArray(STRIPE_SAMPLES) { i ->
+            val along = length * (0.25f + 0.5f * i / (STRIPE_SAMPLES - 1))
+            val x = if (horizontal) a.x + along else a.x + offset * length
+            val y = if (horizontal) a.y + offset * length else a.y + along
+            pixelAt(image, x.roundToInt(), y.roundToInt()) ?: return null
+        }
+    }
+
+    /** A drawn line of the Las Vegas arena has stripes of two colors, also in the darkest phase of its blinking. */
+    private fun isStriped(image: ArgbImage, a: PixelPoint, b: PixelPoint): Boolean = GLOW_SIDES.all { side ->
+        val colors = beside(image, a, b, side) ?: return false
+        val sorted = colors.sortedBy { (it shr 16 and 0xFF) + (it shr 8 and 0xFF) + (it and 0xFF) }
+        val dark = sorted[STRIPE_SAMPLES / 5]
+        val light = sorted[STRIPE_SAMPLES * 4 / 5]
+        difference(dark, light) >= STRIPE_STEP &&
+            colors.count { difference(it, dark) <= STRIPE_SPREAD || difference(it, light) <= STRIPE_SPREAD } >= STRIPE_SAMPLES * SHAPE_SHARE
+    }
+
+    /**
+     * A free line that the dice allow: the color further out on the same side with some gold over it, more or less as it pulses.
+     * The backdrop around the board changes slowly from place to place, so each point is compared with its own neighbor.
+     */
+    private fun isGlow(image: ArgbImage, a: PixelPoint, b: PixelPoint): Boolean = GLOW_SIDES.all { side ->
+        val near = beside(image, a, b, side) ?: return false
+        val far = beside(image, a, b, if (side < 0) -FAR else FAR) ?: return false
+        near.indices.count { isGilded(near[it], far[it]) } >= STRIPE_SAMPLES * SHAPE_SHARE
+    }
+
+    /** [color] with 0 to 55 % of [GOLD] over it. */
+    private fun isGilded(pixel: Int, color: Int): Boolean = (0..11).any { step ->
+        fun mix(shift: Int) = (color shr shift and 0xFF).let { it + ((GOLD shr shift and 0xFF) - it) * step / 20 }
+        distance(pixel, (mix(16) shl 16) or (mix(8) shl 8) or mix(0)) <= GLOW_TOLERANCE * GLOW_TOLERANCE
+    }
+
+    private fun difference(a: Int, b: Int): Int = abs((a shr 16 and 0xFF) - (b shr 16 and 0xFF)) +
+        abs((a shr 8 and 0xFF) - (b shr 8 and 0xFF)) + abs((a and 0xFF) - (b and 0xFF))
+
     private class BoxReading(
         val owner: Player?, val unclear: Boolean, val blocked: Boolean = false, val plain: Boolean = false,
         val gift: Boolean = false, val shielded: Boolean = false,
@@ -519,6 +607,17 @@ class LatticeBoardDetector(private val profile: DetectorProfile = DetectorProfil
         const val BAND_STEP = 45
         const val PLAIN_STEP = 30
         const val SHAPE_SHARE = 0.85
+
+        /** Between the dashes in the middle of a free line and those at the edges of its glow. */
+        val GLOW_SIDES = floatArrayOf(-0.075f, 0.075f)
+        const val STRIPE_SAMPLES = 41
+
+        /** Pictures, about a second. */
+        const val PATIENCE = 6
+        const val STRIPE_STEP = 60
+        const val STRIPE_SPREAD = 30
+        const val GLOW_TOLERANCE = 18
+        const val GOLD = 0xCEA50F
         const val ITEM_FRACTION = 0.12
         const val GIFT_FRACTION = 0.2
         const val SHIELD_FRACTION = 0.75

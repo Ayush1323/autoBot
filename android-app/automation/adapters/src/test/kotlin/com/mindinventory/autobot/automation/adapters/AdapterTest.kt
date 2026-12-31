@@ -56,6 +56,8 @@ private class Rig(moveGesture: MoveGesture = MoveGesture.TAP_EDGE, policy: Autho
     var onCapture: () -> Unit = {}
     var onDetect: () -> Unit = {}
     var fill = 0
+    var roll: Int? = null
+    var dice = false
 
     /** Draws a pattern at this brightness (0 to 255) instead of [fill]; it moves with [shift]. */
     var pattern = 0
@@ -73,7 +75,7 @@ private class Rig(moveGesture: MoveGesture = MoveGesture.TAP_EDGE, policy: Autho
                 onDetect()
                 if (noBoard) return null
                 val dots = List(3) { r -> List(3) { c -> PixelPoint(c * 100f, r * 200f) } }
-                return BoardObservation(GEOMETRY, occupied, owners, emptyList(), dots, boardConfidence)
+                return BoardObservation(GEOMETRY, occupied, owners, emptyList(), dots, boardConfidence, dice = dice, roll = roll)
             }
         },
         object : GestureDriver {
@@ -173,6 +175,19 @@ class PlayCardTest {
             val rig = rigWith(bull)
             assertEquals(ExecuteResult.Sent, rig.adapter.playCard(bull, box) { true })
             assertEquals(listOf(card), rig.gestures)
+        }
+    }
+
+    /** A fox starts from a closed box of the player, chosen after the card. */
+    @Test fun aFoxStartsFromTheChosenBox() = runTest {
+        for (fox in listOf(PowerCard.BLACK_FOX, PowerCard.ORANGE_FOX)) {
+            val rig = rigWith(fox).apply { owners = mapOf(box to Player.ME) }
+            rig.onCapture = { rig.screen = if (rig.captures == 1 || rig.gestures.size == 2) myTurn else choosing }
+            assertEquals(ExecuteResult.Sent, rig.adapter.playCard(fox, box) { true })
+            assertEquals(listOf(card, middle), rig.gestures)
+            val open = rigWith(fox).apply { owners = emptyMap() }
+            assertTrue(open.adapter.playCard(fox, box) { true } is ExecuteResult.Rejected)
+            assertTrue(open.gestures.isEmpty())
         }
     }
 
@@ -371,6 +386,32 @@ class InterruptDuringExecuteTest {
 }
 
 class ScreenChangeAndResendTest {
+    @Test fun onlyLinesThatTheDiceAllow() = runTest {
+        fun rig(number: Int?) = Rig().apply { dice = true; roll = number }
+        assertEquals(ExecuteResult.Sent, rig(4).adapter.execute(H))
+        for (number in listOf(3, null)) {
+            val rig = rig(number)
+            assertTrue(rig.adapter.execute(H) is ExecuteResult.Rejected)
+            assertEquals(0, rig.gestures.size)
+        }
+    }
+
+    /** Colors of a free line and of its glow in the Las Vegas arena. */
+    @Test fun theGlowOfAnAllowedLineIsNoChange() = runTest {
+        fun rig(withDice: Boolean, after: Int) = Rig().apply {
+            dice = withDice
+            roll = 4
+            fill = 0x570A38
+            onDetect = { fill = after }
+        }
+        val glowing = 0x874B28
+        assertEquals(ExecuteResult.Sent, rig(true, glowing).adapter.execute(H))
+        assertTrue(rig(false, glowing).adapter.execute(H) is ExecuteResult.Rejected)
+        // A banner is a change here too.
+        assertTrue(rig(true, 0xFFFFFF).adapter.execute(H) is ExecuteResult.Rejected)
+        assertTrue(rig(true, 0xE91E5C).adapter.execute(H) is ExecuteResult.Rejected)
+    }
+
     @Test fun rejectsWhenTheTargetAreaChangesDuringAnalysis() = runTest {
         val rig = Rig()
         rig.onDetect = { rig.fill = 0xFFFFFF }

@@ -35,6 +35,49 @@ class CardAdvisorTest {
         assertEquals(CardPlay(PowerCard.SOLDIER, BoxId(2, 2), 10), advisor.advise(board(far, cross), both, -20))
     }
 
+    /** Boxes pay the number of the dice there. A soldier or an archer has not been seen as an own card there. */
+    @Test fun withDiceTheMaskedManTakesASix() {
+        val theirs = cross.take(3)
+        fun state(vararg numbers: Int) = board(emptyList(), theirs).copy(values = theirs.zip(numbers.toList()).toMap(), roll = 2)
+        assertEquals(CardPlay(PowerCard.MASKED_MAN, theirs[1], 12), advisor.advise(state(5, 6, 1), PowerCard.entries, 0))
+        assertNull("a six may still come", advisor.advise(state(5, 4, 1), listOf(PowerCard.MASKED_MAN), 0))
+        assertNull("won anyway", advisor.advise(state(5, 6, 1), PowerCard.entries, 60))
+        assertNull(advisor.advise(state(5, 6, 1), listOf(PowerCard.SOLDIER, PowerCard.ARCHER), -20))
+    }
+
+    /** 2026-12-29 at 19:10:45, by hand: the row with the most points was erased, the number on the dice stayed. */
+    @Test fun withDiceABullErasesTheDearestRow() {
+        val theirs = rows(2..4)
+        val state = board(rows(5..6), theirs).let { s -> s.copy(values = s.owners.mapValues { if (it.key.row == 3) 5 else 1 }, roll = 3) }
+        val play = advisor.advise(state, listOf(PowerCard.ORANGE_BULL), -20)!!
+        assertEquals(PowerCard.ORANGE_BULL to 3, play.card to play.box.row)
+        assertNull("only the shields would be lost", advisor.advise(state.copy(shielded = theirs.toSet()), listOf(PowerCard.ORANGE_BULL), -20))
+    }
+
+    @Test fun withDiceThePenguinWaitsForAHighNumber() {
+        val target = BoxId(3, 3)
+        val state = board(rows(0..2), rows(4..6)).let { it.copy(values = it.owners.mapValues { 3 }) }
+        val lines = state.occupied + geometry.edgesOf(target)
+        fun at(roll: Int) = advisor.advise(state.copy(occupied = lines - geometry.edgesOf(target).drop(2), roll = roll), listOf(PowerCard.PENGUIN), -10)
+        assertNull(at(1))
+        assertNull(at(4))
+        assertEquals(PowerCard.PENGUIN, at(6)?.card)
+    }
+
+    /** Boxes in the way of a fox pay the number on the dice each. */
+    @Test fun withDiceAFoxTakesAWholeColumnForAHighNumber() {
+        val mine = rows(0..1)
+        val theirs = geometry.allBoxes().filter { it.row > 1 && it.col !in 1..2 }
+        val state = board(mine, theirs).let { it.copy(values = it.owners.mapValues { 3 }) }
+        fun at(roll: Int, vararg cards: PowerCard) = advisor.advise(state.copy(roll = roll), cards.toList(), -20)
+        val play = at(6, PowerCard.BLACK_FOX, PowerCard.ORANGE_FOX)!!
+        assertEquals("the orange one has no box to start from", PowerCard.BLACK_FOX, play.card)
+        assertEquals(1, play.box.row)
+        assertTrue("$play", play.box.col in 1..2 && play.gain > 10)
+        assertNull("a higher number may still come", at(1, PowerCard.BLACK_FOX))
+        assertNull(at(6, PowerCard.ORANGE_FOX))
+    }
+
     @Test fun everyCardWaitsWhileMostBoxesAreOpen() {
         assertNull(advisor.advise(board(emptyList(), cross), PowerCard.entries, -20))
     }
@@ -107,7 +150,9 @@ class CardAdvisorTest {
 
     @Test fun shieldedBoxesAreLeftAlone() {
         val state = board(far, cross).copy(shielded = cross.toSet())
-        assertNull(advisor.advise(state, PowerCard.entries - PowerCard.PENGUIN, -40))
+        // The penguin and the foxes close open boxes only.
+        val closing = setOf(PowerCard.PENGUIN, PowerCard.BLACK_FOX, PowerCard.ORANGE_FOX)
+        assertNull(advisor.advise(state, PowerCard.entries - closing, -40))
     }
 
     /** One chain of eleven boxes is left and the player has to open it, unless the penguin takes it. */

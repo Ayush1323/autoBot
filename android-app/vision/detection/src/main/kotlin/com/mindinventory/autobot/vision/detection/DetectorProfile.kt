@@ -59,6 +59,8 @@ data class DetectorProfile(
     val boxLegend: Boolean = false,
     /** Read the points of the boxes from the [Multipliers] around the board, if the screen has them. */
     val multipliers: Boolean = false,
+    /** Read the dice of the Las Vegas arena, if the screen has its bar. */
+    val dice: Boolean = false,
 ) {
     init {
         // Loose limits would let covered or unclear edges read as free with high confidence.
@@ -97,6 +99,7 @@ data class DetectorProfile(
         if (giftBoxes) put("giftBoxes", true)
         if (boxLegend) put("boxLegend", true)
         if (multipliers) put("multipliers", true)
+        if (dice) put("dice", true)
         if (squareBoards.isNotEmpty()) put("squareBoards", squareBoards.joinToString(","))
         if (itemColors.isNotEmpty()) put("itemColors", colors(itemColors))
     }
@@ -136,6 +139,7 @@ data class DetectorProfile(
             giftBoxes = true,
             boxLegend = true,
             multipliers = true,
+            dice = true,
             squareBoards = listOf(3, 5, 6), // the jungle match goes from 2x2 over 4x4 to 5x5 boxes
             meFillColors = listOf(0x2EF505),
             opponentFillColors = listOf(0xFF0570),
@@ -183,6 +187,7 @@ data class DetectorProfile(
                 p.getProperty("squareBoards")?.split(",")?.map { it.trim().toInt() } ?: d.squareBoards,
                 p.getProperty("boxLegend")?.trim()?.toBoolean() ?: d.boxLegend,
                 p.getProperty("multipliers")?.trim()?.toBoolean() ?: d.multipliers,
+                p.getProperty("dice")?.trim()?.toBoolean() ?: d.dice,
             )
         }
     }

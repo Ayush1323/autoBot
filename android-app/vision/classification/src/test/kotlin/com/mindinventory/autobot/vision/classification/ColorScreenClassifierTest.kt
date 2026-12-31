@@ -37,6 +37,14 @@ class ColorScreenClassifierTest {
     }
 
     /** The banner drains as the turn timer runs; it is still the player's turn. */
+    /** The opponent's timer runs down from the left there. */
+    @Test fun turnsOfTheLasVegasArena() {
+        assertEquals(ScreenState.OPPONENT_TURN, read(load("../phone/dice-opponent.jpg")))
+        for (name in listOf("dice-1", "dice-5", "dice-rolling")) {
+            assertEquals(name, ScreenState.PLAYER_TURN, read(load("../phone/$name.jpg")))
+        }
+    }
+
     @Test fun drainedTimerIsStillPlayersTurn() {
         val image = load("../phone/your-turn-timer-low.png")
         assertEquals(ScreenState.PLAYER_TURN, read(image))

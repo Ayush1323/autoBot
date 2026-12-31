@@ -91,6 +91,7 @@ class DuelTest {
         PowerCard.MASKED_MAN -> CardRules.steal(s, play.box)
         PowerCard.PENGUIN -> CardRules.deliver(s, play.box)
         PowerCard.ARCHER -> CardRules.erase(s, setOf(play.line!!))
+        PowerCard.BLACK_FOX, PowerCard.ORANGE_FOX -> CardRules.run(s, play.card, play.box)
         else -> CardRules.erase(s, CardRules.bullLines(s, play.card, play.box))
     }
 

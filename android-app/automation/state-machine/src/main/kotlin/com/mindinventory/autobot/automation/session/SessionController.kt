@@ -100,6 +100,9 @@ class SessionController(
 
         /** Boxes that the last confirmed move of the player closed. */
         var closedLast: Set<BoxId> = emptySet()
+
+        /** What the dice showed for that move. */
+        var closedFor: Int? = null
         val cardTries = HashMap<PowerCard, Int>()
 
         /** Recognized cards of the opponent that are not used yet, by place. */
@@ -217,7 +220,12 @@ class SessionController(
     private fun confident(o: Observation) = o.screen.confidence >= config.minConfidence
 
     private fun confidentBoard(o: Observation): BoardObservation? =
-        o.board?.takeIf { confident(o) && it.confidence >= config.minConfidence }
+        o.board?.takeIf { confident(o) && it.confidence >= config.minConfidence && !missesDice(it) }
+
+    /** Something can cover the bar with the dice for a moment. Without it, the lines that glow would be taken for drawn ones. */
+    private fun missesDice(board: BoardObservation): Boolean = !board.dice && match.last.let {
+        it != null && it.dice && it.geometry == board.geometry && board.occupied.containsAll(it.occupied)
+    }
 
     private suspend fun waitFor(
         kind: String, timeout: Long, state: SessionState, pause: Long = config.pollMillis,
@@ -302,7 +310,7 @@ class SessionController(
         match.changedSeen = 0
         if (previous?.occupied != board.occupied) progressAt = activeMillis
         match.last = board
-        noteValues(board, previous)
+        if (!board.dice) noteValues(board, previous)
         val shown = board.specials.filter { it.type == SpecialType.GIFT }.mapNotNull { it.box }
         // A gift disappears when its box is closed. One in an open box that is no longer shown was a misreading.
         match.gifts = match.gifts.filter { g -> board.geometry.edgesOf(g).all { it in board.occupied } }.toSet() + shown
@@ -339,6 +347,10 @@ class SessionController(
             waitFor("Board full; waiting for result", config.waitTimeoutMillis, SessionState.WAITING)
             return
         }
+        if (board.dice && board.roll == null) {
+            waitFor("Waiting for the dice", config.waitTimeoutMillis, SessionState.WAITING)
+            return
+        }
         delay(config.pollMillis)
         if (checkpoint()) return
         if (!matches(adapter.observe(), board)) {
@@ -353,7 +365,7 @@ class SessionController(
         moveTo(SessionState.BOARD_DETECTED, "Board read")
         moveTo(SessionState.ANALYZING, "Choosing a move")
         val state = stateOf(board)
-        if (!match.valuesNoted && state.values.isNotEmpty()) {
+        if (!board.dice && !match.valuesNoted && state.values.isNotEmpty()) {
             match.valuesNoted = true
             val points = board.geometry.allBoxes().chunked(board.geometry.boxCols).joinToString(" / ") { row ->
                 row.joinToString(" ") { state.values[it]?.toString() ?: "?" }
@@ -361,7 +373,8 @@ class SessionController(
             log.event(sessionId, LogLevel.INFO, "Points of the boxes: $points")
         }
         val decision = withContext(engineContext) {
-            val millis = if (safeMoves(state) <= DECISIVE_MOVES) config.decisiveSearchMillis else config.searchMillis
+            val decisive = !board.dice && safeMoves(state) <= DECISIVE_MOVES
+            val millis = if (decisive) config.decisiveSearchMillis else config.searchMillis
             engine.chooseMove(careful(state, first.cards.opponent), SearchBudget(maxMillis = millis))
         }
         _status.update { it.copy(lastEvalMillis = decision.elapsedMillis) }
@@ -392,8 +405,10 @@ class SessionController(
                 else -> 0
             }
         },
-        values = match.valuesSeen.mapValues { (_, seen) -> mostSeen(seen)!! },
+        // With dice only closed boxes have a number, and it stays.
+        values = if (board.dice) board.values else match.valuesSeen.mapValues { (_, seen) -> mostSeen(seen)!! },
         shielded = board.shielded,
+        roll = board.roll,
     )
 
     /** Cards are recognized while they are lit, in the opponent's turn, and remembered until they turn grey. */
@@ -407,7 +422,7 @@ class SessionController(
      * can cost several points, so until they are used only a larger lead counts as one.
      */
     private fun careful(state: BoardState, cards: List<CardSlot>): BoardState {
-        if (cards.isEmpty()) return state
+        if (cards.isEmpty() || state.roll != null) return state
         // A place without a card looks like neither; a card that is not recognized as unused still counts as one of the usual two.
         val left = maxOf(2 - cards.count { it.state == CardState.USED }, minOf(3, match.opponentCards.size))
         val risk = (CARD_RISK * pointScale(state) * left).roundToInt()
@@ -469,6 +484,8 @@ class SessionController(
             PowerCard.SOLDIER -> now.geometry.edgesOf(play.box).none { it in now.occupied }
             PowerCard.ORANGE_BULL, PowerCard.BLUE_BULL ->
                 CardRules.bullLines(stateOf(now), play.card, play.box).none { it in now.occupied }
+            PowerCard.BLACK_FOX, PowerCard.ORANGE_FOX ->
+                CardRules.foxBoxes(stateOf(before), play.card, play.box).let { way -> way.isNotEmpty() && way.all { now.owners[it] == Player.ME } }
             PowerCard.ARCHER -> play.line !in now.occupied && now.owners.keys.none { play.line in now.geometry.edgesOf(it) }
             else -> now.owners[play.box] == Player.ME && before.owners[play.box] != Player.ME
         }
@@ -478,7 +495,7 @@ class SessionController(
     private fun matches(o: Observation, board: BoardObservation): Boolean {
         val now = confidentBoard(o) ?: return false
         return o.screen.state == ScreenState.PLAYER_TURN &&
-            now.geometry == board.geometry && now.occupied == board.occupied
+            now.geometry == board.geometry && now.occupied == board.occupied && now.roll == board.roll
     }
 
     /** Checked by the adapter immediately before it sends input. */
@@ -547,9 +564,17 @@ class SessionController(
                 completeMatch(latest)
                 return null
             }
+            if (before.dice && confident(latest) && latest.screen.state == ScreenState.OPPONENT_TURN) {
+                // The board gets too dark to read at once. Without a line the turn would not have passed: time running out does not end it.
+                registered()
+                match.closedLast = emptySet()
+                moveTo(SessionState.WAITING_FOR_OPPONENT, "Move confirmed")
+                return null
+            }
             val now = confidentBoard(latest)
             if (now != null && now.geometry == before.geometry && move in now.occupied) {
                 registered()
+                match.closedFor = before.roll
                 match.closedLast = before.geometry.boxesOf(move)
                     .filter { b -> before.geometry.edgesOf(b).all { it == move || it in before.occupied } }.toSet()
                 track(now)
@@ -557,7 +582,9 @@ class SessionController(
                 if (closesSkull(move, before)) awaitSkull()
                 return null
             }
-        } while (activeMillis < deadline)
+            // While the dice roll the board is dark.
+            val dark = before.dice && now == null && activeMillis < deadline + config.confirmTimeoutMillis
+        } while (activeMillis < deadline || dark)
         return latest
     }
 
@@ -587,7 +614,10 @@ class SessionController(
         val board = match.last ?: return MatchOutcome.UNKNOWN
         // The last box takes a moment to get its color, and the result may come first.
         val late = if (board.occupied.size == board.geometry.edgeCount) match.closedLast - board.owners.keys else emptySet()
-        val end = stateOf(board).let { it.copy(owners = it.owners + late.associateWith { Player.ME }) }
+        val end = stateOf(board).let { state ->
+            val paid = match.closedFor?.let { roll -> late.associateWith { roll } }.orEmpty()
+            state.copy(owners = state.owners + late.associateWith { Player.ME }, values = state.values + paid)
+        }
         if (end.owners.size != board.geometry.boxCount) return MatchOutcome.UNKNOWN
         val lead = end.lead(Player.ME)
         return when {
@@ -628,7 +658,7 @@ class SessionController(
         }
         match.apply {
             inProgress = false; last = null; this.moves = 0; evalTotal = 0; confidenceTotal = 0.0; inconsistencies = 0
-            gifts = emptySet(); forgetValues(); closedLast = emptySet(); valuesNoted = false; cardTries.clear(); opponentCards.clear(); headStart = 0
+            gifts = emptySet(); forgetValues(); closedLast = emptySet(); closedFor = null; valuesNoted = false; cardTries.clear(); opponentCards.clear(); headStart = 0
             changed = null; changedSeen = 0
         }
         val played = _status.value.matches

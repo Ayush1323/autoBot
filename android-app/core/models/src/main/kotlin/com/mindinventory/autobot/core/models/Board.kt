@@ -74,6 +74,16 @@ data class BoardGeometry(val dotRows: Int, val dotCols: Int) {
     }
 }
 
+/**
+ * The dice of the Las Vegas arena. An odd number allows only vertical lines, an even one only horizontal ones. A box that is closed pays
+ * the number, and whoever closes one rolls again. When no line of the rolled kind is left, the turn passes.
+ */
+object Dice {
+    val NUMBERS = 1..6
+
+    fun allowed(roll: Int): Orientation = if (roll % 2 == 1) Orientation.VERTICAL else Orientation.HORIZONTAL
+}
+
 /** Board elements. Only the effect of GIFT is known; see docs/SPECIAL_MECHANICS.md. */
 enum class SpecialType { HEART, SPIDER, BEETLE, POWER_UP, GIFT, SKULL, UNKNOWN }
 
@@ -98,6 +108,8 @@ data class BoardState(
     val values: Map<BoxId, Int> = emptyMap(),
     /** Boxes under a turtle's shield. They keep their owner; what else it does is not known, so no card is used on them. */
     val shielded: Set<BoxId> = emptySet(),
+    /** What [toMove] has rolled where dice decide (Las Vegas), otherwise null. See [Dice]. */
+    val roll: Int? = null,
 ) {
     /** Open boxes with a skull in them. */
     val skulls: List<BoxId> get() = specials.mapNotNull { s -> s.box.takeIf { s.type == SpecialType.SKULL } }

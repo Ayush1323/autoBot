@@ -22,6 +22,12 @@ enum class PowerCard {
 
     /** Erases one line; both boxes beside it lose their owner. The turn goes on. */
     ARCHER,
+
+    /** Runs down from a closed box of the player to the edge of the board and closes every open box on its way. The turn goes on. */
+    BLACK_FOX,
+
+    /** The same to the right. */
+    ORANGE_FOX,
 }
 
 enum class CardState {
